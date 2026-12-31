@@ -8,7 +8,11 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
-from booking_details import BOOK_BUTTON, _fetch_booking_pages
+from booking_details import BOOK_BUTTON, _fetch_booking_pages, get_booking_details
+from flight_selection import encode_selection
+from google_flights import AccessError
+from request_controls import LookupSession
+from search_options import SearchRequest
 from tests.test_booking_details import fare_html
 
 
@@ -31,7 +35,12 @@ class BookingBrowserTests(unittest.TestCase):
         self.options.count.return_value = 0
         self.buttons = self.page.locator.return_value
         self.buttons.inner_text.return_value = ""
-        self.addCleanup(self.browser.close.assert_called_once)
+
+        def check_closed():
+            self.assertGreater(launch.call_count, 0)
+            self.assertEqual(self.browser.close.call_count, launch.call_count)
+
+        self.addCleanup(check_closed)
 
     def test_browser_uses_installed_desktop_version_for_selected_itinerary(self):
         _fetch_booking_pages(URL)
@@ -141,3 +150,54 @@ class BookingBrowserTests(unittest.TestCase):
             _fetch_booking_pages(URL)
         self.page.goto.assert_called_once()
         self.options.first.click.assert_not_called()
+
+
+    def test_traffic_challenge_with_http_200_stops_without_retry_or_url_leak(self):
+        self.page.url = "https://www.google.com/sorry/index?continue=private"
+        with self.assertRaisesRegex(RuntimeError, "traffic challenge.*HTTP 200") as failure:
+            _fetch_booking_pages(URL)
+        self.assertNotIn("private", str(failure.exception))
+        self.page.goto.assert_called_once()
+        self.options.first.click.assert_not_called()
+
+    def test_requested_currency_controls_fare_readiness(self):
+        url = URL.replace("USD", "CAD")
+        self.page.url = url
+        cad = fare_html().replace(" US dollars", "\u00a0Canadian dollars")
+        self.page.content.side_effect = [fare_html(), fare_html(), cad]
+        self.assertEqual(_fetch_booking_pages(url), [cad])
+        self.assertEqual(self.page.goto.call_count, 2)
+
+    def test_earlier_refusal_cannot_be_hidden_by_later_successful_cards(self):
+        def navigate(*_args, **_kwargs):
+            for status in (429, 200):
+                request = Mock(url="https://www.google.com/rpc/GetBookingResults")
+                request.response.return_value.status = status
+                self.page.on.call_args.args[1](request)
+            return Mock(status=200)
+
+        self.page.goto.side_effect = navigate
+        self.options.count.return_value = 1
+        with self.assertRaisesRegex(AccessError, "GetBookingResults HTTP 429"):
+            _fetch_booking_pages(URL)
+        self.page.goto.assert_called_once()
+        self.options.first.click.assert_not_called()
+
+    @patch("request_controls.MIN_INTERVAL", 0)
+    def test_timed_out_fare_expansion_keeps_partial_cards_out_of_cache(self):
+        request = SearchRequest(origin="JFK", destination="SFO", date="2027-04-19")
+        token = encode_selection(request, [[{
+            "origin": "JFK", "destination": "SFO", "date": "2027-04-19",
+            "airline": "AA", "flight_number": "100",
+        }]])
+        self.options.count.return_value = 1
+        self.options.first.click.side_effect = BrowserTimeout("timeout")
+        session = LookupSession()
+        for _ in range(2):
+            data = session.run(
+                "fares", {"booking_token": token}, lambda: get_booking_details(token),
+            )
+            self.assertTrue(data["partial"])
+            self.assertIn("could not be expanded", data["notes"][0])
+            self.assertTrue(data["booking_options"])
+        self.assertEqual(self.page.goto.call_count, 2)

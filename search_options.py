@@ -6,6 +6,12 @@ import re
 
 from fast_flights import FlightQuery, Passengers, create_query
 
+from fare_currency import CURRENCIES
+from flight_filters import (
+    ALLIANCES, FILTER_MINIMUMS, MAX_AIRLINES, MAX_INT32, SORT_FIELDS, WINDOW_PATTERN,
+    journey_filters, validate_filters,
+)
+
 
 CABINS = ("economy", "premium-economy", "business", "first")
 METRO_AIRPORTS = {
@@ -48,6 +54,19 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
     infants_on_lap: int = 0
     carry_on_bags: int = 0
     checked_bags: int = 0
+    airlines: list[str] | None = None
+    exclude_airlines: list[str] | None = None
+    alliances: list[str] | None = None
+    exclude_alliances: list[str] | None = None
+    max_stops: int | None = None
+    departure_window: str | None = None
+    return_departure_window: str | None = None
+    min_layover_minutes: int | None = None
+    max_layover_minutes: int | None = None
+    max_duration_minutes: int | None = None
+    max_price: int | None = None
+    currency: str = "USD"
+    sort_by: str = "recommended"
 
     def __post_init__(self):
         for name in ("origin", "destination"):
@@ -72,6 +91,10 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             raise ValueError("At most 9 passengers are supported, including infants")
         if self.infants_on_lap > self.adults:
             raise ValueError("Each infant on lap must have an accompanying adult")
+        if not isinstance(self.currency, str) or self.currency.upper() not in CURRENCIES:
+            raise ValueError("currency must be a supported three-letter currency code")
+        self.currency = self.currency.upper()
+        validate_filters(self)
 
     @property
     def trip_type(self):
@@ -82,10 +105,12 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
         """Build the upstream query with every requested passenger and baggage option."""
         flights = [FlightQuery(
             date=self.date, from_airport=self.origin, to_airport=self.destination,
+            **journey_filters(self),
         )]
         if self.return_date is not None:
             flights.append(FlightQuery(
                 date=self.return_date, from_airport=self.destination, to_airport=self.origin,
+                **journey_filters(self, returning=True),
             ))
         return create_query(
             flights=flights,
@@ -95,16 +120,35 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             carry_on_bags=self.carry_on_bags,
             checked_bags=self.checked_bags,
             language="en",
-            currency="USD",
+            currency=self.currency,
+            max_stops=self.max_stops,
+            max_price=self.max_price,
         )
 
     def metadata(self):
         """Echo the search so fares cannot be confused with another party or trip type."""
-        return {**asdict(self), "trip_type": self.trip_type}
+        # Preserve the existing metadata shape when no extra filters were supplied.
+        data = asdict(self)
+        for name in FILTER_PROPERTIES:
+            if data[name] == getattr(SearchRequest, name):
+                del data[name]
+        return {**data, "trip_type": self.trip_type}
 
     def notes(self, *, return_options=False):
         """Explain the scope of Google's fares and the initial flight selection."""
-        notes = ["Prices are Google's quoted totals for all requested passengers in USD."]
+        notes = [
+            f"Prices are Google's quoted totals for all requested passengers in {self.currency}."
+        ]
+        if self.airlines or self.exclude_airlines or self.alliances or self.exclude_alliances:
+            notes.append(
+                "Carrier filters use the marketing airline of each segment. "
+                "Codeshare flights can be operated by another airline."
+            )
+        if self.min_layover_minutes is not None or self.max_layover_minutes is not None:
+            notes.append(
+                "Layover limits apply to each connection. Nonstops qualify automatically. "
+                "Connections without verifiable layover times are omitted."
+            )
         if return_options:
             notes.append(
                 "Each return option is priced with selected_outbound as one round trip. "
@@ -114,7 +158,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             )
         elif self.return_date is not None:
             notes.append(
-                "Round-trip fares are shown with outbound flight options only. "
+                "Outbound options show round-trip fares. "
                 "Durations and segments describe the outbound journey. Select a return flight "
                 "using search_return_flights with its return_search_token, or open "
                 "return_search_url to choose manually."
@@ -130,6 +174,59 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
                 "confirm the cabin of each segment before booking."
             )
         return notes
+
+
+def _list_filter(description, *, alliance=False):
+    items = {"type": "string"}
+    if alliance:
+        items["enum"] = list(ALLIANCES)
+    else:
+        items["pattern"] = "^[A-Za-z0-9]{2}$"
+    return {
+        "type": "array", "items": items, "minItems": 1,
+        "maxItems": len(ALLIANCES) if alliance else MAX_AIRLINES, "description": description,
+    }
+
+
+FILTER_PROPERTIES = {
+    "airlines": _list_filter(
+        "Allowed marketing airline IATA codes, e.g. AA and B6. "
+        "Each segment must match an included airline or alliance."
+    ),
+    "exclude_airlines": _list_filter("Exclude any segment marketed by these IATA airlines."),
+    "alliances": _list_filter(
+        "Allowed alliances, combined with airlines. Matches full members.", alliance=True,
+    ),
+    "exclude_alliances": _list_filter(
+        "Exclude segments marketed by members of these alliances.", alliance=True,
+    ),
+    "max_stops": {"description": "Maximum stops per direction. Use 0 for nonstop."},
+    "departure_window": {
+        "type": "string", "pattern": WINDOW_PATTERN,
+        "description": (
+            "Outbound departure in airport-local time, HH-HH or HH:MM-HH:MM. "
+            "Includes the start, excludes the end. 22-06 spans midnight."
+        ),
+    },
+    "return_departure_window": {
+        "type": "string", "pattern": WINDOW_PATTERN,
+        "description": "Independent departure window for the return flight. Requires return_date.",
+    },
+    "min_layover_minutes": {"description": "Minimum minutes per connection."},
+    "max_layover_minutes": {"description": "Maximum minutes per connection."},
+    "max_duration_minutes": {"description": "Maximum minutes per direction including layovers."},
+    "max_price": {"description": "Maximum trip price for all passengers in this currency."},
+    "currency": {
+        "type": "string", "enum": list(CURRENCIES), "default": "USD",
+        "description": "Currency Google should use for quotes and max_price.",
+    },
+    "sort_by": {
+        "type": "string", "enum": list(SORT_FIELDS), "default": "recommended",
+        "description": "Keep Google order or sort ascending before limiting results.",
+    },
+}
+for _name, _minimum in FILTER_MINIMUMS.items():
+    FILTER_PROPERTIES[_name].update({"type": "integer", "minimum": _minimum, "maximum": MAX_INT32})
 
 
 SEARCH_PROPERTIES = {
@@ -156,6 +253,7 @@ SEARCH_PROPERTIES = {
     "checked_bags": {
         "description": "Requested checked-bag filter (0–2). Fee inclusion is not verified.",
     },
+    **FILTER_PROPERTIES,
 }
 for _name, (_minimum, _maximum) in COUNT_LIMITS.items():
     SEARCH_PROPERTIES[_name].update({

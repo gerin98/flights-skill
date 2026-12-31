@@ -1,13 +1,17 @@
 # Flights MCP
 
+[![CI](https://github.com/gerin98/flights-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gerin98/flights-skill/actions/workflows/ci.yml)
+
 Search Google Flights from the command line or an MCP client such as Codex or Claude Desktop.
 
 ## Features
 
-- Search one-way and round-trip flights by passenger count, cabin, and baggage filters. Prices are in USD for the full passenger group.
-- Select an outbound flight to find matching returns and see the total fare for each round-trip pairing.
-- Look up published fare tiers, baggage allowances and fees, and seat-selection terms. Open the Google Flights link to book manually.
-- Search without an API key. The unofficial scraper can break when Google changes its pages.
+- Search one-way and round-trip flights by airline, alliance, stops, departure time, layovers, duration, budget, cabin, baggage and passenger counts.
+- Compare up to 14 departure dates, explore a region or compare up to five destination airports.
+- Choose an outbound yourself or ask for automatic round-trip pairs. Each quote covers all requested passengers in your chosen currency. USD is the default.
+- Look up fare tiers, baggage fees and seat-selection terms for a selected itinerary. Open the Google Flights link to book manually.
+
+Search uses the unofficial [fast-flights](https://github.com/AWeirdDev/flights) library. Regional Explore reads Google's destination suggestions directly. Only fare details require a browser. No API key is needed. Google can change these interfaces or block requests.
 
 ## Setup
 
@@ -27,13 +31,29 @@ uv run --locked --managed-python playwright install chromium
 
 ### Command line
 
-Use airport codes and future dates in `YYYY-MM-DD` format. Add `--return-date` for a round trip or run with `--help` for all search options.
+Use airport codes and future dates in `YYYY-MM-DD` format. The original route command still works.
 
 ```sh
 uv run --locked --managed-python python search.py JFK SFO 2027-05-01
 ```
 
-Pass an outbound's `return_search_token` to `search.py returns TOKEN` to find matching returns. Pass a one-way or return option's `booking_token` to `search.py fares TOKEN` to look up fare details. Run both commands through the same `uv run` prefix.
+Find nonstop American Airlines flights from New York to Paris. Ask for CAD and check matching returns for the two cheapest eligible outbounds.
+
+```sh
+uv run --locked --managed-python python search.py JFK CDG 2027-04-19 \
+  --return-date 2027-04-27 --airlines AA --max-stops 0 --currency CAD --top-n 2
+```
+
+Compare departure dates for an eight-night trip, then explore Europe or compare specific airports.
+
+```sh
+uv run --locked --managed-python python search.py dates JFK CDG 2027-04-19 2027-04-21 \
+  --trip-duration 8 --alliances oneworld --max-layover-minutes 150
+uv run --locked --managed-python python search.py explore JFK 2027-04-19 --destination EUROPE
+uv run --locked --managed-python python search.py explore JFK 2027-04-19 --candidates CDG LHR MAD
+```
+
+Use `--help` with the route, `dates` or `explore` command for its options. To select a return yourself, pass an outbound's `return_search_token` to `search.py returns TOKEN`. For fare details, run `search.py fares TOKEN` with the `booking_token` from a one-way flight, a selected return or a complete pair. Use the same `uv run` prefix for both.
 
 ### Codex
 
@@ -61,7 +81,17 @@ Add the server to `claude_desktop_config.json`, replace the example paths with y
 }
 ```
 
-In either MCP client, ask for flights by route and date. The tools are `search_flights`, `search_return_flights`, and `get_booking_details`. See [SKILL.md](SKILL.md) for tool arguments and script examples.
+### MCP tools
+
+| Tool | When to use it |
+| --- | --- |
+| `search_flights` | Find up to 10 matching flights. Set `return_date` and `top_n` to also see complete round-trip pairs. |
+| `search_return_flights` | Select one outbound by its `return_search_token` and compare matching return options. |
+| `get_booking_details` | Look up fare tiers for a selected one-way flight or complete round trip. |
+| `search_dates` | Compare the cheapest selectable fare for each day in a range. Use `trip_duration` for a fixed number of nights. |
+| `search_explore` | Find possible destinations. Pass a result's `search_arguments` to `search_flights` to confirm the fare. |
+
+The MCP process caches up to 64 complete results in memory for two minutes. A cache hit includes `cache_age_seconds`. Set `refresh` to `true` for a fresh lookup. Separate CLI runs start fresh. The server spaces Google lookups at least one second apart, limits each call to 36 lookups including retries, and pauses new lookups for a minute after an access refusal. Check `partial` before treating a comparison as complete. See [SKILL.md](SKILL.md) for filters, limits and response fields.
 
 ## Development
 
@@ -73,9 +103,25 @@ uv run --locked --managed-python python -m unittest discover -s tests -v
 
 [CI](.github/workflows/ci.yml) runs lint and tests on pushes, pull requests, and Mondays at 14:17 UTC. These tests use synthetic responses and never contact Google.
 
+### Inspect a fare request offline
+
+Pass a complete MCP booking token to `booking_request.prepare_booking_request(booking_token)`.
+The result contains the `itinerary_url`, the `GetBookingResults` endpoint path in
+`rpc_path`, and the form bytes in `body`. The URL’s `tfs` parameter uses the
+[fast-flights Info protobuf](https://github.com/AWeirdDev/flights/blob/4261437c506b228d20969910178a19e6d1bd2592/fast_flights/pb/flights.proto)
+with selected segments in field 4 of each `FlightData`. The separate `f.req` form
+field carries nested JSON for an itinerary opened from that URL.
+The offline form models selected flights, passengers, cabin and baggage. The URL
+retains native filters. The form omits carrier, time, stop, price and duration
+limits because their booking fields are unverified. The builder makes no network
+calls and stores no browser session data.
+The MCP still uses Playwright for live fare details.
+
 ### Live checks
 
-The separate [live smoke test](.github/workflows/live-smoke.yml) runs every Monday at 13:37 UTC. To trigger it manually, open **Actions → Live Google Flights smoke test → Run workflow** on GitHub. It calls all three MCP tools for JFK–LAX, leaving eight weeks from today and returning one week later. It follows a priced outbound and matching return to a fare tier with published baggage or seat terms. The browser only expands Google’s **View options** controls. It never clicks Continue or enters checkout.
+[Open the live smoke test in GitHub Actions](https://github.com/gerin98/flights-skill/actions/workflows/live-smoke.yml). Click **Run workflow**, select `main`, then click **Run workflow** to start the test. GitHub requires [write access to run a workflow manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+
+The [same workflow](.github/workflows/live-smoke.yml) runs automatically every Monday at 13:37 UTC. It calls `search_flights`, `search_return_flights` and `get_booking_details` for JFK–LAX, leaving eight weeks from today and returning one week later. It follows a priced outbound and matching return to a fare tier with published baggage or seat terms. The browser only expands Google’s **View options** controls. It never clicks Continue or enters checkout.
 
 To run locally with network access and Chrome or Playwright Chromium installed, use the following command.
 
@@ -83,7 +129,7 @@ To run locally with network access and Chrome or Playwright Chromium installed, 
 uv run --locked --managed-python python -m unittest -v live_smoke
 ```
 
-A failure identifies the tool and the response or browser stage. HTTP 200 can still carry a Google error or lack flight data. A generic Flights home page means the selected itinerary did not load. A `GetBookingResults` error means the fare request failed before Google rendered the fare cards. Check these diagnostics in the test output or `mcp_server.log` before changing selectors. Consent screens, rate limits, and temporary upstream outages can fail the live check independently of offline CI. Restart an existing MCP server after updating the checkout so it loads the changes.
+A failure identifies the tool and the response or browser stage. HTTP 200 can still carry a Google error or lack flight data. A generic Flights home page means the selected itinerary did not load. A `GetBookingResults` error means the fare request failed before Google rendered the fare cards. Check these diagnostics in the test output or `mcp_server.log` before changing selectors. An HTTP 200 response on `/sorry/` is a Google traffic challenge. Consent screens, rate limits, and temporary upstream outages can fail the live check independently of offline CI. Restart an existing MCP server after updating the checkout so it loads the changes.
 
 Keep `pyproject.toml` and `uv.lock` in sync. The project pins a fast-flights Git revision that includes fixes for best-flight results and missing fares.
 
@@ -91,3 +137,4 @@ Keep `pyproject.toml` and `uv.lock` in sync. The project pins a fast-flights Git
 
 - Original MCP wrapper [Anmoldureha/flights-skill](https://github.com/Anmoldureha/flights-skill).
 - Flight search library [AWeirdDev/flights](https://github.com/AWeirdDev/flights).
+- Explore format and [recorded response](https://github.com/punitarani/fli/blob/main/tests/search/fixtures/explore_lon_southern_europe.bin) used for reference from [punitarani/fli](https://github.com/punitarani/fli).

@@ -5,18 +5,19 @@ import json
 import unittest
 
 from mcp_server import handle_request
+from request_controls import LookupSession
 
 
 class LiveFlightsTest(unittest.TestCase):
     """Follow Google's current inventory through the three public tool calls."""
 
-    def call_tool(self, name, **arguments):
+    def call_tool(self, session, name, **arguments):
         """Report which stage failed without printing tokens or entire responses."""
         print(f"Calling {name}", flush=True)
         reply = handle_request({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": name, "arguments": arguments},
-        })
+        }, session)
         if "error" in reply:
             self.fail(f"{name}: {reply['error']['message']}")
         data = json.loads(reply["result"]["content"][0]["text"])
@@ -32,20 +33,23 @@ class LiveFlightsTest(unittest.TestCase):
 
     def test_round_trip_fares(self):
         """Fail if search, matching returns, or detailed fares stop working."""
+        session = LookupSession()
         date = datetime.now(UTC).date() + timedelta(days=56)
         returning = date + timedelta(days=7)
         print(f"JFK to LAX, {date} to {returning}", flush=True)
         search = self.call_tool(
-            "search_flights", origin="JFK", destination="LAX",
+            session, "search_flights", origin="JFK", destination="LAX",
             date=date.isoformat(), return_date=returning.isoformat(),
         )
         outbound = self.choose(search, "return_search_token")
         returns = self.call_tool(
-            "search_return_flights", selection_token=outbound["return_search_token"],
+            session, "search_return_flights", selection_token=outbound["return_search_token"],
         )
         self.assertEqual(returns["selected_outbound"]["segments"], outbound["segments"])
         inbound = self.choose(returns, "booking_token")
-        fares = self.call_tool("get_booking_details", booking_token=inbound["booking_token"])
+        fares = self.call_tool(
+            session, "get_booking_details", booking_token=inbound["booking_token"],
+        )
         self.assertEqual(fares["booking_url"], inbound["booking_url"])
         self.assertTrue(any(
             fare["price"] and fare["book_with"] and fare["details_available"]

@@ -128,12 +128,29 @@ class FlightSelectionTests(unittest.TestCase):
     def test_untrusted_token_cannot_supply_urls_or_unrelated_flights(self):
         bad = {"version": 1, "search": self.request.metadata(), "selections": [self.selected]}
         bad["search"].pop("trip_type")
+        for version in (True, 1.0):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                legacy = bad | {"version": version}
+                decode_selection(urlsafe_b64encode(json.dumps(legacy).encode()).decode())
         bad["url"] = "http://localhost/private"
         with self.assertRaises(ValueError):
             decode_selection(urlsafe_b64encode(json.dumps(bad).encode()).decode())
         for change in ({"origin": "LAX"}, {"date": "2026-12-02"}, {"airline": "https://x"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 encode_selection(self.request, [[self.selected[0] | change]])
+
+    def test_local_connection_date_may_step_back_one_day_across_the_date_line(self):
+        request = SearchRequest(origin="AKL", destination="LAX", date="2027-04-19")
+        journey = [
+            {"origin": "AKL", "destination": "HNL", "date": "2027-04-19",
+             "airline": "NZ", "flight_number": "10"},
+            {"origin": "HNL", "destination": "LAX", "date": "2027-04-18",
+             "airline": "UA", "flight_number": "101"},
+        ]
+        self.assertEqual(decode_selection(encode_selection(request, [journey]))[1], [journey])
+        journey[1]["date"] = "2027-04-17"
+        with self.assertRaises(ValueError):
+            encode_selection(request, [journey])
 
     def test_connection_preserves_next_day_segment_identity(self):
         outbound = itinerary(duration=1000, segments=[

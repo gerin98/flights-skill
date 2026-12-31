@@ -1,11 +1,14 @@
-"""Print one-way or round-trip Google Flights search results as JSON."""
+"""Search Google Flights by route, compare dates or explore destinations as JSON."""
 
 import argparse
 import json
 import sys
+
 from booking_details import get_booking_details
+from flight_explore import EXPLORE_SCHEMA, search_explore
 from flight_search import search_flights, search_return_flights
-from search_options import SEARCH_PROPERTIES
+from request_controls import LookupSession
+from trip_search import DATES_SCHEMA, FLIGHTS_SCHEMA, search_dates
 
 
 class JsonArgumentParser(argparse.ArgumentParser):
@@ -15,41 +18,57 @@ class JsonArgumentParser(argparse.ArgumentParser):
         raise ValueError(f"Usage: {self.format_usage().removeprefix('usage: ').strip()}; {message}")
 
 
-def _arguments():
+def _arguments(command, argv, schema):
     parser = JsonArgumentParser(
-        description=__doc__,
-        epilog="Continue a selection with: search.py returns TOKEN or search.py fares TOKEN",
+        prog=f"search.py {command}".strip(), description=__doc__, allow_abbrev=False,
+        argument_default=argparse.SUPPRESS,
+        epilog=("Also available: search.py dates ORIGIN DESTINATION START END, "
+                "search.py explore ORIGIN DATE, search.py returns TOKEN, search.py fares TOKEN"),
     )
-    for name in ("origin", "destination", "date"):
-        parser.add_argument(name, help=SEARCH_PROPERTIES[name]["description"])
-    for name, spec in SEARCH_PROPERTIES.items():
-        if name in ("origin", "destination", "date"):
+    for name in schema["required"]:
+        parser.add_argument(name, help=schema["properties"][name]["description"])
+    for name, spec in schema["properties"].items():
+        if name in schema["required"]:
             continue
-        parser.add_argument(
-            "--" + name.replace("_", "-"),
-            type=int if spec["type"] == "integer" else str,
-            default=spec.get("default"),
-            choices=spec.get("enum"),
-            help=spec["description"],
-        )
-    return vars(parser.parse_args())
+        settings = {"help": spec["description"]}
+        if spec["type"] == "array":
+            settings.update(action="extend", nargs="+")
+        elif spec["type"] == "integer":
+            settings["type"] = int
+        elif "enum" in spec:
+            settings["choices"] = spec["enum"]
+            if name in {"currency", "destination"}:
+                settings.update(type=str.upper, metavar=name.upper())
+        parser.add_argument("--" + name.replace("_", "-"), **settings)
+    return vars(parser.parse_args(argv))
+
+
+def _command(argv):
+    if argv and argv[0] in {"returns", "fares"}:
+        parser = JsonArgumentParser(prog=f"search.py {argv[0]}")
+        if argv[0] == "returns":
+            parser.add_argument("selection_token", help="An outbound's return_search_token")
+            return search_return_flights, vars(parser.parse_args(argv[1:]))
+        parser.add_argument("booking_token", help="A complete selection's booking_token")
+        return get_booking_details, vars(parser.parse_args(argv[1:]))
+    if argv and argv[0] == "dates":
+        return search_dates, _arguments("dates", argv[1:], DATES_SCHEMA)
+    if argv and argv[0] == "explore":
+        return search_explore, _arguments("explore", argv[1:], EXPLORE_SCHEMA)
+    return search_flights, _arguments("", argv, FLIGHTS_SCHEMA)
+
 
 def main():
     """Parse search arguments and return results or errors as JSON."""
     try:
-        if len(sys.argv) > 1 and sys.argv[1] in {"returns", "fares"}:
-            parser = JsonArgumentParser(prog=f"search.py {sys.argv[1]}")
-            parser.add_argument("token", help="The corresponding token from a previous result")
-            args = parser.parse_args(sys.argv[2:])
-            action = search_return_flights if sys.argv[1] == "returns" else get_booking_details
-            output = action(args.token)
-        else:
-            output = search_flights(**_arguments())
+        action, args = _command(sys.argv[1:])
+        output = LookupSession().run("cli", args, lambda: action(**args))
         print(json.dumps(output, indent=2))
 
     # Preserve machine-readable output for any upstream error at the CLI boundary.
     except Exception as e:  # pylint: disable=broad-exception-caught
         print(json.dumps({"error": str(e)}))
+
 
 if __name__ == "__main__":
     main()

@@ -2,12 +2,14 @@
 
 import logging
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error as BrowserError, sync_playwright
 from selectolax.lexbor import LexborHTMLParser
 
-from flight_selection import decode_selection, selected_query
+from fare_currency import format_price, matches_currency
+from request_controls import wait_for_request
+from flight_selection import decode_booking_token, flight_url, selected_query
 from google_flights import AccessError, ResponseError, callback_data, check_response
 
 
@@ -38,6 +40,14 @@ def _launch_browser(playwright):
             ) from error
 
 
+def _check_booking_access(requests):
+    """Reject refusals even when other fare cards have already rendered."""
+    for request in tuple(requests):
+        response = request.response()
+        if response is not None and response.status in (403, 429):
+            raise AccessError(f"GetBookingResults HTTP {response.status}. Retry later.")
+
+
 def _booking_status(requests):
     """Only report the HTTP and application status of the completed fare request."""
     if not requests:
@@ -46,8 +56,6 @@ def _booking_status(requests):
     if response is None:
         return "no GetBookingResults response"
     status = f"GetBookingResults HTTP {response.status}"
-    if response.status in (403, 429):
-        raise AccessError(f"{status}. Retry later.")
     # Google can return a framed RPC error even on an HTTP 200 itinerary page.
     match = re.search(
         r'\["wrb\.fr",null,null,null,null,\[(\d+),null,\[\["type.googleapis.com/'
@@ -81,29 +89,32 @@ def _page_diagnostic(page, requests):
         return f"page inspection failed ({_browser_reason(error)})"
 
 
-def _expand_options(page, options):
+def _expand_options(page, options, requests):
     """Only expand Google fare tiers. Never interact with a Continue button."""
     pages = [page.content()]
     buttons = page.locator(BOOK_BUTTON)
     for _ in range(5):
-        if not options.count():
-            break
         check_response(page.url, 200)
+        _check_booking_access(requests)
+        if not options.count():
+            return pages, False
         before = buttons.count()
         try:
+            wait_for_request()
             options.first.click(timeout=2500)
             # The click can finish before the fare cards are rendered.
             buttons.nth(before).wait_for(state="attached", timeout=4000)
         except BrowserError as error:
             logging.warning("Fare expansion failed (%s)", _browser_reason(error))
             pages.append(page.content())
-            break
+            return pages, True
         pages.append(page.content())
-    return pages
+    return pages, bool(options.count())
 
 
 def _navigate(page, url):
     """Let an intermediate Google session page finish its browser redirect."""
+    wait_for_request()
     try:
         response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
     except BrowserError as error:
@@ -124,6 +135,7 @@ def _navigate(page, url):
 
 def _load_fares(page, url, requests):
     status = _navigate(page, url)
+    currency = parse_qs(urlsplit(url).query).get("curr", ["USD"])[0]
     options = page.get_by_role("button", name="View options", exact=True)
     buttons = page.locator(BOOK_BUTTON)
     problem = page.get_by_text(PAGE_ERROR)
@@ -131,10 +143,12 @@ def _load_fares(page, url, requests):
         ready = buttons.or_(options).or_(problem).filter(visible=True)
         ready.first.wait_for(timeout=12000)
         check_response(page.url, status)
-        pages = _expand_options(page, options)
-        if any(_parse_booking_page(html)[0] for html in pages):
-            return pages
-        reason = "No readable booking fares"
+        pages, incomplete = _expand_options(page, options, requests)
+        check_response(page.url, status)
+        _check_booking_access(requests)
+        if any(_parse_booking_page(html, currency)[0] for html in pages):
+            return pages, incomplete
+        reason = f"No readable booking fares in {currency}"
     except BrowserError as error:
         reason = f"fare rendering failed ({_browser_reason(error)})"
     raise ResponseError(f"{reason}, HTTP {status}, {_page_diagnostic(page, requests)}")
@@ -153,7 +167,7 @@ def _fare_page(browser):
     return page
 
 
-def _fetch_booking_pages(url):
+def _fetch_booking_pages(url, *, warnings=None):
     """Use the selected itinerary on both the booking and search views."""
     with sync_playwright() as playwright:
         browser = _launch_browser(playwright)
@@ -170,8 +184,13 @@ def _fetch_booking_pages(url):
             for candidate in (url, url.replace("/flights/search?", "/flights/booking?")):
                 try:
                     requests.clear()
-                    return _load_fares(page, candidate, requests)
+                    pages, incomplete = _load_fares(page, candidate, requests)
+                    if incomplete and warnings is not None:
+                        warnings.append("Some fare options could not be expanded. "
+                                        "Check booking_url for the full selection.")
+                    return pages
                 except ResponseError as error:
+                    _check_booking_access(requests)
                     view = urlsplit(candidate).path.rsplit("/", 1)[-1]
                     failures.append(f"{view}: {error}")
                     logging.warning("Google Flights fare lookup failed on %s: %s", view, error)
@@ -199,15 +218,25 @@ def _baggage_text(item):
     return (accessible or item).text(separator=" ", strip=True)
 
 
-def _parse_booking_page(html):
+def _seller_price(button, currency):
+    label = " ".join(button.attributes.get("aria-label", "").split())
+    match = re.fullmatch(
+        r"Continue to book with (.+) for ([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?) (.+)", label,
+    )
+    if match is None or not matches_currency(match[3], currency):
+        return None
+    value = match[2].replace(",", "")
+    return match[1], float(value) if "." in value else int(value)
+
+
+def _parse_booking_page(html, currency="USD"):
     parser = LexborHTMLParser(html)
     fares = []
     for button in parser.css(BOOK_BUTTON):
-        label = button.attributes.get("aria-label", "")
-        match = re.fullmatch(r"Continue to book with (.+) for ([\d,.]+) US dollars", label)
-        if match is None:
+        quote = _seller_price(button, currency)
+        if quote is None:
             continue
-        seller, amount = match.groups()
+        seller, price = quote
         card = _fare_card(button)
         fare_type, baggage, features = None, [], []
         if card is not None:
@@ -218,7 +247,7 @@ def _parse_booking_page(html):
         seat_selection = next((s for s in features if "seat selection" in s.lower()), None)
         fares.append({
             "book_with": seller.removesuffix(" airline"),
-            "fare_type": fare_type, "price": "$" + amount,
+            "fare_type": fare_type, "price": format_price(price, currency), "price_amount": price,
             "baggage": baggage, "seat_selection": seat_selection,
             "features": features, "details_available": card is not None,
         })
@@ -231,30 +260,32 @@ def _parse_booking_page(html):
 
 def get_booking_details(booking_token: str) -> dict:
     """Return Google's fare tiers for an exact selected itinerary, with a manual booking link."""
-    request, selections = decode_selection(booking_token)
-    if len(selections) != (2 if request.return_date else 1):
-        raise ValueError("Select a return flight first, then use its booking_token")
-    url = selected_query(request, selections).url()
+    request, selections = decode_booking_token(booking_token)
+    url = flight_url(selected_query(request, selections))
     fares, policies, fee_notes = {}, {}, set()
-    for html in _fetch_booking_pages(url):
-        page_fares, page_policies, page_notes = _parse_booking_page(html)
+    warnings = []
+    for html in _fetch_booking_pages(url, warnings=warnings):
+        page_fares, page_policies, page_notes = _parse_booking_page(html, request.currency)
         for fare in page_fares:
             fares[(fare["book_with"], fare["fare_type"], fare["price"])] = fare
         for policy in page_policies:
             policies[policy["url"]] = policy
         fee_notes.update(page_notes)
     if not fares:
-        raise ValueError("No readable booking fares returned; open booking_url manually")
+        raise ValueError(
+            f"No readable booking fares in {request.currency}. Open booking_url manually."
+        )
     return {
-        "source": "Google Flights", "currency": "USD", "search": request.metadata(),
+        "source": "Google Flights", "currency": request.currency, "search": request.metadata(),
         "selected_flights": selections, "booking_url": url,
         "price_scope": f"{request.trip_type}_all_passengers",
         "booking_options": list(fares.values()), "baggage_policies": list(policies.values()),
-        "fee_notes": sorted(fee_notes),
+        "fee_notes": sorted(fee_notes), "partial": bool(warnings),
         "notes": [
+            *warnings,
             "Fare prices and baggage/seat terms are reported by Google for the selected flights. "
-            "Baggage amounts are kept as reported; they have not been added to fare totals.",
-            "A missing bag or seat detail is unknown, not free. Exact prices for individual "
+            "Baggage amounts are reported separately from fare totals.",
+            "Missing bag or seat details are unknown. Exact prices for individual "
             "seats may require the airline seat map. Confirm final availability at checkout.",
             "Open booking_url to choose the fare and book manually. No booking was made.",
         ],

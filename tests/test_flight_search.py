@@ -62,6 +62,13 @@ def response(best=None, remaining=None, selected=None):
 class FlightSearchTests(unittest.TestCase):
     """Check query parameters, parsing, and CLI/MCP result serialization."""
     @patch("flight_search.fetch_flights_html")
+    def test_traffic_challenge_in_http_200_html_stops_metro_fallback(self, fetch):
+        fetch.return_value = "<html>Our systems have detected unusual traffic.</html>"
+        with self.assertRaisesRegex(RuntimeError, "unusual traffic"):
+            flight_search.search_flights("NYC", "PAR", "2027-04-19")
+        fetch.assert_called_once()
+
+    @patch("flight_search.fetch_flights_html")
     def test_usd_query_and_overnight_flight(self, fetch):
         fetch.return_value = response(best=[itinerary()])
         result = flight_search.search_flights("JFK", "SFO", "2026-12-01")

@@ -16,9 +16,12 @@ class SearchOptionsTests(unittest.TestCase):
     def test_schema_matches_supported_options_and_defaults(self):
         reply = mcp_server.handle_request({"id": 1, "method": "tools/list"})
         schema = reply["result"]["tools"][0]["inputSchema"]
-        self.assertEqual(schema, SEARCH_SCHEMA)
-        self.assertEqual(set(schema["properties"]), {f.name for f in fields(SearchRequest)})
-        for name, spec in schema["properties"].items():
+        shared = SEARCH_SCHEMA["properties"]
+        self.assertEqual(set(schema["properties"]), set(shared) | {"refresh", "top_n"})
+        self.assertEqual(schema["required"], SEARCH_SCHEMA["required"])
+        self.assertEqual(set(shared), {f.name for f in fields(SearchRequest)})
+        for name, spec in shared.items():
+            self.assertEqual(schema["properties"][name], spec)
             if "default" in spec:
                 self.assertEqual(spec["default"], getattr(SearchRequest, name))
         self.assertFalse(schema["additionalProperties"])

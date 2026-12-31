@@ -18,7 +18,11 @@ def check_response(url, status):
     target = urlsplit(url)
     if target.hostname == "consent.google.com":
         raise AccessError("Google requested consent. Open Google Flights manually.")
-    if target.path.startswith("/sorry/") or status in (403, 429):
+    if target.path == "/sorry" or target.path.startswith("/sorry/"):
+        raise AccessError(
+            f"Google Flights returned a traffic challenge (/sorry/, HTTP {status}). Retry later."
+        )
+    if status in (403, 429):
         raise AccessError(f"Google Flights access blocked (HTTP {status}). Retry later.")
     if status >= 400:
         raise ResponseError(f"Google Flights returned HTTP {status}")
@@ -32,6 +36,9 @@ def callback_data(parser):
     """Read ds:1, including Google's application-level errors on HTTP 200 pages."""
     script = parser.css_first(r"script.ds\:1")
     if script is None:
+        body = parser.body
+        if body is not None and "unusual traffic" in body.text().lower():
+            raise AccessError("Google reported unusual traffic. Retry later.")
         raise ResponseError("Google Flights response contains no flight data (missing ds:1)")
     marker = re.search(r"\bdata\s*:\s*", script.text())
     if not marker:
