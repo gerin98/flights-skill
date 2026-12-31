@@ -5,6 +5,7 @@ from datetime import datetime
 from itertools import product
 import json
 import logging
+from urllib.parse import urlsplit
 
 import primp
 from fast_flights.fetcher import URL
@@ -15,13 +16,19 @@ from selectolax.lexbor import LexborHTMLParser
 
 from fare_currency import check_quote_currency, format_price
 from flight_filters import filter_flights
-from google_flights import ResponseError, callback_data, check_response
+from google_flights import (
+    AccessError, ResponseError, callback_data, check_response, page_signals, payload_shape,
+)
 from request_controls import RequestLimitError, wait_for_request
 from trip_search import pair_round_trip, validate_top_n
 from search_options import METRO_AIRPORTS, SearchRequest
 from flight_selection import (
     decode_selection, encode_selection, flight_url, raw_selection, selected_query,
 )
+
+
+# Only the opt-in smoke test streams these diagnostics to its console.
+SEARCH_LOG = logging.getLogger("flights.search.diagnostics")
 
 
 @dataclass
@@ -44,6 +51,11 @@ def fetch_flights_html(query, client):
     """Check status before parsing the HTML."""
     wait_for_request()
     response = client.get(URL, params=query.params())
+    if SEARCH_LOG.isEnabledFor(logging.DEBUG):
+        path = urlsplit(response.url).path
+        if path not in {"/travel/flights", "/travel/flights/search", "/sgsync"}:
+            path = "other"
+        SEARCH_LOG.debug("HTTP %d path=%s", response.status_code, path)
     check_response(response.url, response.status_code)
     return response.text
 
@@ -51,7 +63,12 @@ def fetch_flights_html(query, client):
 def _read_results(parser, selected, currency):
     payload = callback_data(parser)
     if not isinstance(payload, list) or len(payload) < 8:
-        raise ResponseError("Google Flights returned an error (incomplete ds:1 payload)")
+        raise ResponseError(
+            "Google Flights returned an incomplete ds:1 payload. "
+            f"Expected a list with at least 8 fields, got {payload_shape(payload)}"
+        )
+    if SEARCH_LOG.isEnabledFor(logging.DEBUG):
+        SEARCH_LOG.debug("ds:1 %s", payload_shape(payload))
     if not any(payload[2:4]):
         raise ResponseError("Google Flights response contains no flight data (missing groups)")
     try:
@@ -61,6 +78,29 @@ def _read_results(parser, selected, currency):
         raise
     except (IndexError, KeyError, TypeError, ValueError, OverflowError) as error:
         raise ResponseError("Google Flights returned incomplete itinerary data") from error
+
+
+def _parse_page(html, selected, currency):
+    parser = LexborHTMLParser(html)
+    try:
+        outbound, results = _read_results(parser, selected, currency)
+    except ResponseError as error:
+        signals = page_signals(parser)
+        if SEARCH_LOG.isEnabledFor(logging.DEBUG):
+            scripts = parser.css(r"script.ds\:1")
+            SEARCH_LOG.debug(
+                "html_bytes=%d ds:1_scripts=%d signals=%s",
+                len(html.encode("utf-8")), len(scripts), ", ".join(signals) or "none",
+            )
+        if "unusual traffic" in signals or "captcha" in signals:
+            raise AccessError(
+                "Google reported unusual traffic or a CAPTCHA. Retry later."
+            ) from error
+        if "consent" in signals:
+            raise AccessError("Google requested consent. Open Google Flights manually.") from error
+        raise
+    SEARCH_LOG.debug("Itineraries before filtering=%d", len(results))
+    return parser, outbound, results
 
 
 def _search_client():
@@ -81,16 +121,20 @@ def _fetch_page(query, selected=None):
         if len(failures) == 2:
             client = _search_client()
         view = candidate.params().get("tfu", "default")
+        SEARCH_LOG.debug("Attempt %d/%d view=%s", len(failures) + 1, len(attempts), view)
         try:
-            parser = LexborHTMLParser(fetch_flights_html(candidate, client))
-            outbound, results = _read_results(parser, selected, candidate.currency)
-            return parser, outbound, results
+            html = fetch_flights_html(candidate, client)
+            return _parse_page(html, selected, candidate.currency)
+        except AccessError as error:
+            SEARCH_LOG.debug("Stopped: %s", error)
+            raise
         except RequestLimitError:
             raise
         except ResponseError as error:
             reason = str(error)
         except (primp.RequestError, primp.DecodeError, primp.BodyError) as error:
             reason = f"transport failure ({type(error).__name__})"
+        SEARCH_LOG.debug("Attempt failed: %s", reason)
         failures.append(f"{view}: {reason}")
         logging.warning("Flights response failed for view %s: %s", view, reason)
     raise ResponseError("Google Flights search failed after 3 attempts. " + " | ".join(failures))

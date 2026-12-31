@@ -129,6 +129,8 @@ To run locally with network access and Chrome or Playwright Chromium installed, 
 uv run --locked --managed-python python -m unittest -v live_smoke
 ```
 
+Each `[search]` line describes an attempt, the HTTP status, the structure of Google's `ds:1` data or the itinerary count. For an unreadable result, look for `html_bytes`, `ds:1_scripts` and `signals`. A short list may include `first_int`, a value whose meaning is unconfirmed without an explicit Google error status. The live job adds a summary to the GitHub Actions annotations on tool failure. These diagnostics omit raw page text, query strings, cookies and selection tokens.
+
 A failure identifies the tool and the response or browser stage. HTTP 200 can still carry a Google error or lack flight data. A generic Flights home page means the selected itinerary did not load. A `GetBookingResults` error means the fare request failed before Google rendered the fare cards. Check these diagnostics in the test output or `mcp_server.log` before changing selectors. An HTTP 200 response on `/sorry/` is a Google traffic challenge. Consent screens, rate limits, and temporary upstream outages can fail the live check independently of offline CI. Restart an existing MCP server after updating the checkout so it loads the changes.
 
 Keep `pyproject.toml` and `uv.lock` in sync. The project pins a fast-flights Git revision that includes fixes for best-flight results and missing fares.
