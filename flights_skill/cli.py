@@ -12,6 +12,9 @@ from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
 from .session import LookupSession
 
 
+_PROGRAM = "python -m flights_skill"
+
+
 class JsonArgumentParser(argparse.ArgumentParser):
     """Keep invalid CLI arguments in the same JSON error format as search failures."""
 
@@ -21,10 +24,16 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 def _arguments(command, argv, schema):
     parser = JsonArgumentParser(
-        prog=f"search.py {command}".strip(), description=__doc__, allow_abbrev=False,
+        prog=f"{_PROGRAM} {command}".rstrip(), description=__doc__, allow_abbrev=False,
         argument_default=argparse.SUPPRESS,
-        epilog=("Also available: search.py dates ORIGIN DESTINATION START END, "
-                "search.py explore ORIGIN DATE, search.py returns TOKEN, search.py fares TOKEN"),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Other commands\n"
+            f"  {_PROGRAM} dates ORIGIN DESTINATION START END\n"
+            f"  {_PROGRAM} explore ORIGIN DATE\n"
+            f"  {_PROGRAM} returns TOKEN\n"
+            f"  {_PROGRAM} fares TOKEN"
+        ),
     )
     for name in schema["required"]:
         parser.add_argument(name, help=schema["properties"][name]["description"])
@@ -46,7 +55,7 @@ def _arguments(command, argv, schema):
 
 def _command(argv):
     if argv and argv[0] in {"returns", "fares"}:
-        parser = JsonArgumentParser(prog=f"search.py {argv[0]}")
+        parser = JsonArgumentParser(prog=f"{_PROGRAM} {argv[0]}")
         if argv[0] == "returns":
             parser.add_argument("selection_token", help="An outbound's return_search_token")
             return search_return_flights, vars(parser.parse_args(argv[1:]))

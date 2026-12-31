@@ -31,29 +31,34 @@ uv run --locked --managed-python playwright install chromium
 
 ### Command line
 
-Use airport codes and future dates in `YYYY-MM-DD` format. From the checkout, `python search.py` and `python -m flights_skill` accept the same arguments.
+Run these commands from the checkout. From another directory, add `--directory /absolute/path/to/flights-skill` after `uv run`. Use airport codes and future dates in `YYYY-MM-DD` format.
 
 ```sh
-uv run --locked --managed-python python search.py JFK SFO 2027-05-01
+uv run --locked --managed-python python -m flights_skill JFK SFO 2027-05-01
 ```
 
 Find nonstop American Airlines flights from New York to Paris. Ask for CAD and check matching returns for the two cheapest eligible outbounds.
 
 ```sh
-uv run --locked --managed-python python search.py JFK CDG 2027-04-19 \
+uv run --locked --managed-python python -m flights_skill JFK CDG 2027-04-19 \
   --return-date 2027-04-27 --airlines AA --max-stops 0 --currency CAD --top-n 2
 ```
 
 Compare departure dates for an eight-night trip, then explore Europe or compare specific airports.
 
 ```sh
-uv run --locked --managed-python python search.py dates JFK CDG 2027-04-19 2027-04-21 \
+uv run --locked --managed-python python -m flights_skill dates JFK CDG 2027-04-19 2027-04-21 \
   --trip-duration 8 --alliances oneworld --max-layover-minutes 150
-uv run --locked --managed-python python search.py explore JFK 2027-04-19 --destination EUROPE
-uv run --locked --managed-python python search.py explore JFK 2027-04-19 --candidates CDG LHR MAD
+uv run --locked --managed-python python -m flights_skill explore JFK 2027-04-19 --destination EUROPE
+uv run --locked --managed-python python -m flights_skill explore JFK 2027-04-19 --candidates CDG LHR MAD
 ```
 
-Use `--help` with the route, `dates` or `explore` command for its options. To select a return yourself, pass an outbound's `return_search_token` to `search.py returns TOKEN`. For fare details, run `search.py fares TOKEN` with the `booking_token` from a one-way flight, a selected return or a complete pair. Use the same `uv run` prefix for both.
+Use `--help` with any command to see its options. To select a return yourself, replace `RETURN_SEARCH_TOKEN` with an outbound's `return_search_token`. For fare details, use the `booking_token` from a one-way flight, a selected return or a complete pair.
+
+```sh
+uv run --locked --managed-python python -m flights_skill returns 'RETURN_SEARCH_TOKEN'
+uv run --locked --managed-python python -m flights_skill fares 'BOOKING_TOKEN'
+```
 
 ### Codex
 
@@ -105,7 +110,7 @@ The MCP process caches up to 64 complete results in memory for two minutes. A ca
 | [`flights_skill/`](flights_skill/) | `google.py` handles shared Google fields and diagnostics, `session.py` manages caching and request limits, and `currency.py` handles prices. |
 | [`tests/`](tests/) | Search, booking and interface tests live in separate directories. `fixtures.py` builds the synthetic responses they share. |
 
-The small Python files at the repository root keep existing commands and imports working. Put new implementation code in `flights_skill/`.
+The CLI runs as `python -m flights_skill`. MCP clients use [`launch-mcp.sh`](launch-mcp.sh), which starts `python -u -m flights_skill.server` in the checkout.
 
 ### Offline checks
 
@@ -127,7 +132,6 @@ from flights_skill.booking import prepare_booking_request
 request = prepare_booking_request(booking_token)
 ```
 
-The original `booking_request.prepare_booking_request` import also works.
 The result contains the `itinerary_url`, the `GetBookingResults` endpoint path in
 `rpc_path`, and the form bytes in `body`. The URL’s `tfs` parameter uses the
 [fast-flights Info protobuf](https://github.com/AWeirdDev/flights/blob/4261437c506b228d20969910178a19e6d1bd2592/fast_flights/pb/flights.proto)
@@ -146,7 +150,7 @@ The optional live test searches JFK–LAX eight weeks from today, selects a retu
 Run the test locally with network access and Chrome or Playwright Chromium installed.
 
 ```sh
-uv run --locked --managed-python python -m unittest -v live_smoke
+uv run --locked --managed-python python -m unittest -v tests.live_smoke
 ```
 
 Each `[search]` line describes an attempt, the HTTP status, the structure of Google's `ds:1` data or the itinerary count. For an unreadable result, look for `html_bytes`, `ds:1_scripts` and `signals`. A short list may include `first_int`, a value whose meaning is unconfirmed without an explicit Google error status. These diagnostics omit raw page text, query strings, cookies and selection tokens.

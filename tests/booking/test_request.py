@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 # protoc creates the message class at import time.
 from fast_flights.pb.flights_pb2 import Info  # pylint: disable=no-name-in-module
 
-from flights_skill.booking import prepare_booking_request
+from flights_skill.booking import BookingRequest, prepare_booking_request
 from flights_skill.search.options import SearchRequest
 from flights_skill.search.selection import encode_selection, selected_query
 
@@ -60,6 +60,7 @@ class BookingRequestTests(unittest.TestCase):
 
     def test_round_trip_matches_browser_bytes(self):
         prepared = prepare_booking_request(encode_selection(self.trip, self.flights))
+        self.assertIsInstance(prepared, BookingRequest)
         params = parse_qs(urlsplit(prepared.itinerary_url).query)
         self.assertEqual(params["tfs"], [AA_TFS])
         self.assertEqual(params["curr"], ["USD"])

@@ -1,7 +1,7 @@
 [project]
 name = "flights-skill"
 version = "1.0.0"
-description = "A Google Flights search script and MCP server"
+description = "A Google Flights command-line client and MCP server"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
 dependencies = [

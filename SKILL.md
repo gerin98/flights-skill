@@ -80,12 +80,12 @@ Fare details use an isolated Chrome or Playwright Chromium browser. Install Chro
 Run these examples from the checkout. From another directory, add `--directory /absolute/path/to/flights-skill` after `uv run`. CLI flags use hyphens and lists take space-separated values. Each CLI run starts fresh.
 
 ```sh
-uv run --locked --managed-python python search.py JFK SFO 2027-05-01
-uv run --locked --managed-python python search.py JFK CDG 2027-04-19 \
+uv run --locked --managed-python python -m flights_skill JFK SFO 2027-05-01
+uv run --locked --managed-python python -m flights_skill JFK CDG 2027-04-19 \
   --return-date 2027-04-27 --adults 2 --airlines AA --max-stops 0 --top-n 2 --currency CAD
-uv run --locked --managed-python python search.py dates JFK SFO 2027-05-01 2027-05-03 \
+uv run --locked --managed-python python -m flights_skill dates JFK SFO 2027-05-01 2027-05-03 \
   --trip-duration 7 --departure-window 06:30-11:00 --max-layover-minutes 120
-uv run --locked --managed-python python search.py explore JFK 2027-05-01 --candidates CDG LHR
-uv run --locked --managed-python python search.py returns 'RETURN_SEARCH_TOKEN'
-uv run --locked --managed-python python search.py fares 'BOOKING_TOKEN'
+uv run --locked --managed-python python -m flights_skill explore JFK 2027-05-01 --candidates CDG LHR
+uv run --locked --managed-python python -m flights_skill returns 'RETURN_SEARCH_TOKEN'
+uv run --locked --managed-python python -m flights_skill fares 'BOOKING_TOKEN'
 ```
