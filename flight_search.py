@@ -5,19 +5,18 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import product
 import json
+import logging
 
-from fast_flights import fetch_flights_html
+import primp
+from fast_flights.fetcher import URL
 from fast_flights.model import Flights, SimpleDatetime
 from fast_flights.parser import parse_js
 from fast_flights.querying import Query
 from selectolax.lexbor import LexborHTMLParser
 
+from google_flights import ResponseError, callback_data, check_response
 from search_options import METRO_AIRPORTS, SearchRequest
 from flight_selection import decode_selection, encode_selection, raw_selection, selected_query
-
-
-class _GoogleFlightsResponseError(ValueError):
-    """Google's response lacks usable search results."""
 
 
 @dataclass
@@ -36,33 +35,55 @@ class _AlternateResultsQuery(Query):
         return params
 
 
-def _page_data(parser):
-    script = parser.css_first(r"script.ds\:1")
-    if script is None:
-        raise _GoogleFlightsResponseError("Google Flights response contains no flight data")
-    _, marker, data = script.text().partition("data:")
-    if not marker:
-        raise _GoogleFlightsResponseError("Google Flights response contains no flight data")
-    data = data.lstrip()
-    payload, end = json.JSONDecoder().raw_decode(data)
-    if "errorHasStatus: true" in data[end:] or not isinstance(payload, list) or len(payload) < 8:
-        raise _GoogleFlightsResponseError(
-            "Google Flights returned an error for this search. "
-            "Retry or open Google Flights directly."
-        )
-    return payload
+def fetch_flights_html(query, client):
+    """Check status before parsing the HTML."""
+    response = client.get(URL, params=query.params())
+    check_response(response.url, response.status_code)
+    return response.text
 
 
-def _fetch_page(query):
-    alternatives = (query, _AlternateResultsQuery(**vars(query), view="CgIIAA"))
-    for candidate in alternatives:
-        parser = LexborHTMLParser(fetch_flights_html(candidate))
+def _read_results(parser, selected):
+    payload = callback_data(parser)
+    if not isinstance(payload, list) or len(payload) < 8:
+        raise ResponseError("Google Flights returned an error (incomplete ds:1 payload)")
+    if not any(payload[2:4]):
+        raise ResponseError("Google Flights response contains no flight data (missing groups)")
+    try:
+        outbound = _selected_outbound(payload, selected) if selected else None
+        return outbound, _parse_results(payload)
+    except (IndexError, KeyError, TypeError) as error:
+        raise ResponseError("Google Flights returned incomplete itinerary data") from error
+
+
+def _search_client():
+    return primp.Client(
+        impersonate="chrome_145", impersonate_os="macos", cookie_store=True,
+        referer=True, timeout=12,
+    )
+
+
+def _fetch_page(query, selected=None):
+    client = _search_client()
+    attempts = (query, _AlternateResultsQuery(**vars(query), view="CgIIAA"),
+                _AlternateResultsQuery(**vars(query)))
+    failures = []
+    for candidate in attempts:
+        # Google sometimes keeps returning /sgsync on the same connection.
+        # Give the session one retry, then use a fresh client for the last view.
+        if len(failures) == 2:
+            client = _search_client()
+        view = candidate.params().get("tfu", "default")
         try:
-            return parser, _page_data(parser)
-        except _GoogleFlightsResponseError:
-            continue
-    parser = LexborHTMLParser(fetch_flights_html(_AlternateResultsQuery(**vars(query))))
-    return parser, _page_data(parser)
+            parser = LexborHTMLParser(fetch_flights_html(candidate, client))
+            outbound, results = _read_results(parser, selected)
+            return parser, outbound, results
+        except ResponseError as error:
+            reason = str(error)
+        except (primp.RequestError, primp.DecodeError, primp.BodyError) as error:
+            reason = f"transport failure ({type(error).__name__})"
+        failures.append(f"{view}: {reason}")
+        logging.warning("Flights response failed for view %s: %s", view, reason)
+    raise ResponseError("Google Flights search failed after 3 attempts. " + " | ".join(failures))
 
 
 def _parse_results(payload: list) -> list[tuple[Flights, list]]:
@@ -156,8 +177,7 @@ def _result_with_selection(flight, raw, request, selected=None):
 
 
 def _search_route(request, limit):
-    parser, payload = _fetch_page(request.query())
-    results = _parse_results(payload)
+    parser, _, results = _fetch_page(request.query())
     # The v3 model omits Google's search-wide price assessment in the HTML.
     price_node = parser.css_first("span.gOatQ")
     current_price = price_node.text(strip=True).lower() if price_node else None
@@ -178,13 +198,13 @@ def _search_metro_airports(request, limit):
     def search_route(route):
         try:
             return _search_route(replace(request, origin=route[0], destination=route[1]), limit)[0]
-        except _GoogleFlightsResponseError:
+        except ResponseError:
             return None
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(search_route, routes))
     if all(result is None for result in results):
-        raise _GoogleFlightsResponseError("Google Flights returned errors for the metro airports.")
+        raise ResponseError("Google Flights returned errors for the metro airports.")
     flights = [flight for result in results if result is not None for flight in result]
     flights.sort(key=lambda flight: (
         int(flight["price"][1:].replace(",", "")) if flight["price"] else float("inf")
@@ -200,7 +220,7 @@ def search_flights(
     notes = request.notes()
     try:
         flights, current_price = _search_route(request, limit)
-    except _GoogleFlightsResponseError:
+    except ResponseError:
         if request.origin not in METRO_AIRPORTS and request.destination not in METRO_AIRPORTS:
             raise
         flights, partial = _search_metro_airports(request, limit)
@@ -226,7 +246,7 @@ def _selected_outbound(payload, expected_selection):
         if raw_selection(outbound_raw) != expected_selection:
             raise ValueError("Outbound selection did not match")
     except (IndexError, TypeError, ValueError) as error:
-        raise ValueError(
+        raise ResponseError(
             "Google did not confirm the selected outbound; run a new search"
         ) from error
     # Reuse upstream's parser for the selected outbound with no independent fare attached.
@@ -245,11 +265,10 @@ def search_return_flights(selection_token: str, *, limit: int | None = None) -> 
     if not request.return_date or len(selections) != 1:
         raise ValueError("Use a return_search_token from a round-trip outbound result")
     query = selected_query(request, selections)
-    _, payload = _fetch_page(query)
-    selected_outbound = _selected_outbound(payload, selections[0])
+    _, selected_outbound, results = _fetch_page(query, selections[0])
     flights = [
         _result_with_selection(flight, raw, request, selections)
-        for flight, raw in _parse_results(payload)[:limit]
+        for flight, raw in results[:limit]
     ]
     return {
         "currency": "USD", "search": request.metadata(), "search_url": query.url(),

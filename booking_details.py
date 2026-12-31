@@ -1,49 +1,183 @@
 """Read fare-specific baggage and seat information without entering airline checkout."""
 
+import logging
 import re
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError, sync_playwright
 from selectolax.lexbor import LexborHTMLParser
 
 from flight_selection import decode_selection, selected_query
+from google_flights import AccessError, ResponseError, callback_data, check_response
 
 
 BOOK_BUTTON = 'button[aria-label^="Continue to book with "]'
+PAGE_ERROR = re.compile(
+    r"Oops, something went wrong|No results returned|unusual traffic|"
+    r"Find and book cheap flights worldwide", re.I,
+)
+
+
+def _browser_reason(error):
+    # Playwright call logs can include complete URLs, tokens and local paths.
+    network = re.search(r"net::ERR_[A-Z_]+", str(error))
+    return network.group() if network else type(error).__name__
+
+
+def _launch_browser(playwright):
+    try:
+        return playwright.chromium.launch(channel="chrome", headless=True)
+    except BrowserError as chrome_error:
+        try:
+            return playwright.chromium.launch(headless=True)
+        except BrowserError as error:
+            raise RuntimeError(
+                f"Browser launch failed (Chrome: {_browser_reason(chrome_error)}, "
+                f"Chromium: {_browser_reason(error)}). Check browser permissions or run "
+                "'uv run playwright install chromium'."
+            ) from error
+
+
+def _booking_status(requests):
+    """Only report the HTTP and application status of the completed fare request."""
+    if not requests:
+        return "no completed GetBookingResults request"
+    response = requests[-1].response()
+    if response is None:
+        return "no GetBookingResults response"
+    status = f"GetBookingResults HTTP {response.status}"
+    if response.status in (403, 429):
+        raise AccessError(f"{status}. Retry later.")
+    # Google can return a framed RPC error even on an HTTP 200 itinerary page.
+    match = re.search(
+        r'\["wrb\.fr",null,null,null,null,\[(\d+),null,\[\["type.googleapis.com/'
+        r'travel\.frontend\.flights\.ErrorResponse"', response.text(),
+    )
+    return f"{status}, error code {match[1]}" if match else status
+
+
+def _page_diagnostic(page, requests):
+    """Report safe page signals even when the wait for fare controls timed out."""
+    try:
+        check_response(page.url, 200)
+        parser = LexborHTMLParser(page.content())
+        body = page.locator("body").inner_text(timeout=1000)
+        message = PAGE_ERROR.search(body)
+        if message and "unusual traffic" in message.group().lower():
+            raise AccessError("Google reported unusual traffic. Retry later.")
+        try:
+            callback_data(parser)
+            callback = "ds:1 present"
+        except ResponseError as error:
+            callback = str(error)
+        return (
+            f"{message.group() + ', ' if message else ''}{callback}, "
+            f"{_booking_status(requests)}, "
+            f"booking options text={'booking options' in body.lower()}, "
+            f"fare buttons={len(parser.css(BOOK_BUTTON))}, "
+            f"fare headings={len(parser.css('h3.DllrY'))}"
+        )
+    except BrowserError as error:
+        return f"page inspection failed ({_browser_reason(error)})"
+
+
+def _expand_options(page, options):
+    """Only expand Google fare tiers. Never interact with a Continue button."""
+    pages = [page.content()]
+    buttons = page.locator(BOOK_BUTTON)
+    for _ in range(5):
+        if not options.count():
+            break
+        check_response(page.url, 200)
+        before = buttons.count()
+        try:
+            options.first.click(timeout=2500)
+            # The click can finish before the fare cards are rendered.
+            buttons.nth(before).wait_for(state="attached", timeout=4000)
+        except BrowserError as error:
+            logging.warning("Fare expansion failed (%s)", _browser_reason(error))
+            pages.append(page.content())
+            break
+        pages.append(page.content())
+    return pages
+
+
+def _navigate(page, url):
+    """Let an intermediate Google session page finish its browser redirect."""
+    try:
+        response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
+    except BrowserError as error:
+        raise ResponseError(f"navigation failed ({_browser_reason(error)})") from error
+    if response is None:
+        raise ResponseError("navigation returned no HTTP response")
+    if urlsplit(page.url).path == "/sgsync" and response.status == 200:
+        try:
+            page.wait_for_url(lambda target: urlsplit(target).path != "/sgsync",
+                              wait_until="domcontentloaded", timeout=3000)
+        except BrowserError as error:
+            raise ResponseError(
+                f"Google session redirect failed (/sgsync, HTTP 200, {_browser_reason(error)})"
+            ) from error
+    check_response(page.url, response.status)
+    return response.status
+
+
+def _load_fares(page, url, requests):
+    status = _navigate(page, url)
+    options = page.get_by_role("button", name="View options", exact=True)
+    buttons = page.locator(BOOK_BUTTON)
+    problem = page.get_by_text(PAGE_ERROR)
+    try:
+        ready = buttons.or_(options).or_(problem).filter(visible=True)
+        ready.first.wait_for(timeout=12000)
+        check_response(page.url, status)
+        pages = _expand_options(page, options)
+        if any(_parse_booking_page(html)[0] for html in pages):
+            return pages
+        reason = "No readable booking fares"
+    except BrowserError as error:
+        reason = f"fare rendering failed ({_browser_reason(error)})"
+    raise ResponseError(f"{reason}, HTTP {status}, {_page_diagnostic(page, requests)}")
+
+
+def _fare_page(browser):
+    # Google can serve the generic Flights home page to HeadlessChrome even for
+    # a valid selected itinerary. Use the installed browser's desktop UI version.
+    page = browser.new_page(locale="en-US")
+    agent = page.evaluate("navigator.userAgent")
+    if "HeadlessChrome/" in agent:
+        page.close()
+        page = browser.new_page(
+            locale="en-US", user_agent=agent.replace("HeadlessChrome/", "Chrome/"),
+        )
+    return page
 
 
 def _fetch_booking_pages(url):
-    """Render Google's fare cards in an isolated browser; never click Continue or book."""
+    """Use the selected itinerary on both the booking and search views."""
     with sync_playwright() as playwright:
+        browser = _launch_browser(playwright)
         try:
-            browser = playwright.chromium.launch(channel="chrome", headless=True)
-        except BrowserError:
-            try:
-                browser = playwright.chromium.launch(headless=True)
-            except BrowserError as error:
-                raise RuntimeError(
-                    "Fare details need Chrome or Playwright Chromium. Install Chrome or run "
-                    "'uv run playwright install chromium', then retry."
-                ) from error
-        try:
-            page = browser.new_page(locale="en-US")
-            page.goto(url, wait_until="domcontentloaded", timeout=20000)
-            page.wait_for_selector(BOOK_BUTTON, timeout=20000)
-            pages = [page.content()]
-            # Reveal fare tiers within Google only. No airline checkout buttons are clicked.
-            for _ in range(5):
-                options = page.get_by_role("button", name="View options", exact=True)
-                if not options.count():
-                    break
+            page = _fare_page(browser)
+            requests = []
+
+            def record_booking(request):
+                if urlsplit(request.url).path.endswith("/GetBookingResults"):
+                    requests.append(request)
+
+            page.on("requestfinished", record_booking)
+            failures = []
+            for candidate in (url, url.replace("/flights/search?", "/flights/booking?")):
                 try:
-                    options.first.click(timeout=2000)
-                    pages.append(page.content())
-                except BrowserError:
-                    break  # Return the readable fares if another provider cannot be expanded.
-            return pages
+                    requests.clear()
+                    return _load_fares(page, candidate, requests)
+                except ResponseError as error:
+                    view = urlsplit(candidate).path.rsplit("/", 1)[-1]
+                    failures.append(f"{view}: {error}")
+                    logging.warning("Google Flights fare lookup failed on %s: %s", view, error)
+            raise RuntimeError("Google Flights fare lookup failed. " + " | ".join(failures))
         except BrowserError as error:
-            raise RuntimeError(
-                "Google did not load booking fares. Open the booking_url manually or retry later."
-            ) from error
+            raise RuntimeError(f"Browser page setup failed ({_browser_reason(error)})") from error
         finally:
             browser.close()
 

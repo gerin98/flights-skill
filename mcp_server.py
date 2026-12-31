@@ -9,6 +9,8 @@ from search_options import SEARCH_SCHEMA
 
 # Configure logging to file since stdout is used for protocol
 logging.basicConfig(filename='mcp_server.log', level=logging.INFO)
+# The HTTP client logs full search URLs and redirect parameters at INFO.
+logging.getLogger('primp').setLevel(logging.WARNING)
 
 def search_logic(arguments):
     """Search up to ten itineraries and log failures before propagating them."""
@@ -126,6 +128,7 @@ def handle_request(req):
                 }
             # Convert upstream failures to JSON-RPC errors at the transport boundary.
             except Exception as e:  # pylint: disable=broad-exception-caught
+                logging.error("%s failed: %s", params["name"], e)
                 return {
                     "jsonrpc": "2.0",
                     "id": msg_id,

@@ -19,8 +19,8 @@ package = false
 fast-flights = { git = "https://github.com/AWeirdDev/flights.git", rev = "4261437c506b228d20969910178a19e6d1bd2592" }
 
 [tool.pylint.main]
-# Allow Pylint to inspect selectolax's compiled HTML parser.
-extension-pkg-allow-list = ["selectolax.lexbor"]
+# Allow Pylint to inspect the compiled HTML parser and HTTP client.
+extension-pkg-allow-list = ["selectolax.lexbor", "primp.primp"]
 persistent = false
 
 [dependency-groups]

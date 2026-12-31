@@ -71,7 +71,19 @@ git ls-files -z '*.py' | xargs -0 uv run --locked --managed-python pylint
 uv run --locked --managed-python python -m unittest discover -s tests -v
 ```
 
-[CI](.github/workflows/ci.yml) runs lint and tests on pushes, pull requests, and Mondays at 14:17 UTC. Tests use synthetic responses. After changes to the upstream parser or browser lookup, try a live search, select matching returns, and open fare details.
+[CI](.github/workflows/ci.yml) runs lint and tests on pushes, pull requests, and Mondays at 14:17 UTC. These tests use synthetic responses and never contact Google.
+
+### Live checks
+
+The separate [live smoke test](.github/workflows/live-smoke.yml) runs every Monday at 13:37 UTC. To trigger it manually, open **Actions → Live Google Flights smoke test → Run workflow** on GitHub. It calls all three MCP tools for JFK–LAX, leaving eight weeks from today and returning one week later. It follows a priced outbound and matching return to a fare tier with published baggage or seat terms. The browser only expands Google’s **View options** controls. It never clicks Continue or enters checkout.
+
+To run locally with network access and Chrome or Playwright Chromium installed, use the following command.
+
+```sh
+uv run --locked --managed-python python -m unittest -v live_smoke
+```
+
+A failure identifies the tool and the response or browser stage. HTTP 200 can still carry a Google error or lack flight data. A generic Flights home page means the selected itinerary did not load. A `GetBookingResults` error means the fare request failed before Google rendered the fare cards. Check these diagnostics in the test output or `mcp_server.log` before changing selectors. Consent screens, rate limits, and temporary upstream outages can fail the live check independently of offline CI. Restart an existing MCP server after updating the checkout so it loads the changes.
 
 Keep `pyproject.toml` and `uv.lock` in sync. The project pins a fast-flights Git revision that includes fixes for best-flight results and missing fares.
 

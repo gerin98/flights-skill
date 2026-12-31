@@ -1,0 +1,29 @@
+name: Live Google Flights smoke test
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 13 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.6"
+          enable-cache: true
+      - name: Install Python from .python-version
+        run: uv python install
+      - name: Install locked dependencies
+        run: uv sync --locked --managed-python --no-dev
+      - name: Install Chromium and browser dependencies
+        run: uv run --locked --managed-python --no-dev playwright install --with-deps chromium
+      - name: Check search, matching return and fare details
+        run: uv run --locked --managed-python --no-dev python -m unittest -v live_smoke

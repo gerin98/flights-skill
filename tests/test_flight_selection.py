@@ -78,6 +78,17 @@ class FlightSelectionTests(unittest.TestCase):
                     search_return_flights(self.token)
 
     @patch("flight_search.fetch_flights_html")
+    def test_incomplete_return_response_retries_with_same_selection(self, fetch):
+        fetch.side_effect = [
+            response(best=[self.return_flight]),
+            response(best=[self.return_flight], selected=self.outbound),
+        ]
+        result = search_return_flights(self.token)
+        self.assertIn("booking_token", result["flights"][0])
+        first, second = [call.args[0] for call in fetch.call_args_list]
+        self.assertEqual(first.to_bytes(), second.to_bytes())
+
+    @patch("flight_search.fetch_flights_html")
     def test_return_retry_keeps_valid_options_when_a_nearby_airport_is_suggested(self, fetch):
         nearby = itinerary(segments=[leg(
             origin="SFO", destination="LGA", departure_date=[2026, 12, 10],

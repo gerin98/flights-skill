@@ -10,7 +10,9 @@ from io import StringIO
 import json
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import primp
 
 import flight_search
 import mcp_server
@@ -166,9 +168,54 @@ class FlightSearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Google Flights returned an error"):
             flight_search.search_flights("JFK", "SFO", "2026-12-01")
 
+    @patch("flight_search.primp.Client")
+    def test_session_page_and_connection_reset_recover_with_fresh_client(self, client):
+        get = client.return_value.get
+        get.side_effect = [
+            Mock(url="https://www.google.com/sgsync?private", status_code=200),
+            primp.DecodeError("connection reset"),
+            Mock(url="https://www.google.com/travel/flights", status_code=200,
+                 text=response(best=[itinerary()])),
+        ]
+        result = flight_search.search_flights("JFK", "SFO", "2026-12-01", checked_bags=1)
+        self.assertEqual(result["flights"][0]["price"], "$364")
+        self.assertEqual(client.call_count, 2)
+        params = [call.kwargs["params"] for call in get.call_args_list]
+        self.assertEqual(len({p["tfs"] for p in params}), 1)
+        self.assertEqual([p.get("tfu") for p in params], ["EgQIABABIgA", "CgIIAA", None])
+
+    @patch("flight_search.fetch_flights_html")
+    def test_missing_groups_and_malformed_json_retry_but_empty_results_stop(self, fetch):
+        fetch.side_effect = [
+            response(), '<script class="ds:1">callback({data: [</script>',
+            response(best=[], remaining=[]),
+        ]
+        self.assertEqual(flight_search.search_flights("JFK", "SFO", "2026-12-01")["flights"], [])
+        self.assertEqual(fetch.call_count, 3)
+
+    @patch("flight_search.primp.Client")
+    def test_access_denial_does_not_trigger_metro_fan_out(self, client):
+        get = client.return_value.get
+        get.return_value = Mock(url="https://www.google.com/sorry/index?secret", status_code=429)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
+            flight_search.search_flights("NYC", "PAR", "2026-12-01")
+        get.assert_called_once()
+
+    @patch("flight_search.fetch_flights_html")
+    def test_all_attempts_report_distinct_safe_failure_reasons(self, fetch):
+        fetch.side_effect = [
+            '<script class="ds:1">callback({data: [13,null,[]],errorHasStatus:true})</script>',
+            "<html>private</html>", primp.TimeoutError("private"),
+        ]
+        with self.assertRaises(ValueError) as failure:
+            flight_search.search_flights("JFK", "SFO", "2026-12-01")
+        message = str(failure.exception)
+        self.assertRegex(message, "3 attempts.*code 13.*missing ds:1.*TimeoutError")
+        self.assertNotIn("private", message)
+
     @patch("flight_search.fetch_flights_html")
     def test_metro_search_falls_back_to_airport_pairs(self, fetch):
-        def route_response(query):
+        def route_response(query, _client):
             origin = query.flight_data[0].from_airport.airport
             if origin == "JFK":
                 return response(best=[itinerary()])
