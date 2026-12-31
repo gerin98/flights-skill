@@ -117,19 +117,17 @@ limits because their booking fields are unverified. The builder makes no network
 calls and stores no browser session data.
 The MCP still uses Playwright for live fare details.
 
-### Live checks
+### Local live check
 
-[Open the live smoke test in GitHub Actions](https://github.com/gerin98/flights-skill/actions/workflows/live-smoke.yml). Click **Run workflow**, select `main`, then click **Run workflow** to start the test. GitHub requires [write access to run a workflow manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+The optional live test searches JFK–LAX eight weeks from today, selects a return one week later and checks for fare tiers with published baggage or seat terms. It only expands Google’s **View options** controls and never enters checkout. CI uses offline tests because Google can serve its generic Flights home page to a hosted runner even when the same query works locally.
 
-The [same workflow](.github/workflows/live-smoke.yml) runs automatically every Monday at 13:37 UTC. It calls `search_flights`, `search_return_flights` and `get_booking_details` for JFK–LAX, leaving eight weeks from today and returning one week later. It follows a priced outbound and matching return to a fare tier with published baggage or seat terms. The browser only expands Google’s **View options** controls. It never clicks Continue or enters checkout.
-
-To run locally with network access and Chrome or Playwright Chromium installed, use the following command.
+Run the test locally with network access and Chrome or Playwright Chromium installed.
 
 ```sh
 uv run --locked --managed-python python -m unittest -v live_smoke
 ```
 
-Each `[search]` line describes an attempt, the HTTP status, the structure of Google's `ds:1` data or the itinerary count. For an unreadable result, look for `html_bytes`, `ds:1_scripts` and `signals`. A short list may include `first_int`, a value whose meaning is unconfirmed without an explicit Google error status. The live job adds a summary to the GitHub Actions annotations on tool failure. These diagnostics omit raw page text, query strings, cookies and selection tokens.
+Each `[search]` line describes an attempt, the HTTP status, the structure of Google's `ds:1` data or the itinerary count. For an unreadable result, look for `html_bytes`, `ds:1_scripts` and `signals`. A short list may include `first_int`, a value whose meaning is unconfirmed without an explicit Google error status. These diagnostics omit raw page text, query strings, cookies and selection tokens.
 
 A failure identifies the tool and the response or browser stage. HTTP 200 can still carry a Google error or lack flight data. A generic Flights home page means the selected itinerary did not load. A `GetBookingResults` error means the fare request failed before Google rendered the fare cards. Check these diagnostics in the test output or `mcp_server.log` before changing selectors. An HTTP 200 response on `/sorry/` is a Google traffic challenge. Consent screens, rate limits, and temporary upstream outages can fail the live check independently of offline CI. Restart an existing MCP server after updating the checkout so it loads the changes.
 

@@ -22,7 +22,7 @@ def flight_on(day, origin, destination):
 
 
 class SmokeChecks(unittest.TestCase):
-    """Ensure the scheduled check fails on a seller-only response."""
+    """Ensure the local smoke test fails on a seller-only response."""
 
     @patch("booking_details._fetch_booking_pages")
     @patch("flight_search.fetch_flights_html")
@@ -48,7 +48,7 @@ class SmokeChecks(unittest.TestCase):
 
 @patch("request_controls.MIN_INTERVAL", 0)
 class SmokeDiagnosticTests(unittest.TestCase):
-    """Exercise the same unittest setup and console output as the live Actions job."""
+    """Check the local live test's console diagnostics with synthetic responses."""
 
     def setUp(self):
         self.client = self.enterContext(patch("flight_search._search_client")).return_value
@@ -75,7 +75,6 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.assertNotIn("https://", logs)
         return result, logs
 
-    @patch.dict("os.environ", GITHUB_ACTIONS="true")
     def test_repeated_short_payload_reports_the_shape_without_contents(self):
         short = self._reply(
             '<body>Oops, something went wrong. private-body'
@@ -91,14 +90,25 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.assertIn("ds:1_scripts=1 signals=error page", logs)
         self.assertIn("list[3] fields=[int,null,list[1]] first_int=13", logs)
         self.assertIn("incomplete ds:1 payload", logs)
-        annotation, = (line for line in logs.splitlines() if line.startswith("::error "))
-        self.assertIn("Live test failed at search_flights", annotation)
-        self.assertIn("list[3]", annotation)
-        self.assertIn("signals=error page", annotation)
         self.assertNotIn("Calling search_return_flights", logs)
         self.pages.assert_not_called()
 
-    @patch.dict("os.environ", GITHUB_ACTIONS="false")
+    def test_home_page_and_missing_data_do_not_pass_as_an_empty_search(self):
+        home = "Find and book cheap flights worldwide"
+        result, logs = self._run_smoke(
+            self._reply(home + '<script class="ds:1">callback({data:[[1,2,3,4],[1]]})</script>'),
+            self._reply("<html></html>"),
+            self._reply(
+                home + '<script class="ds:1">callback({data:[[1,2,3,4],[1,2,3]]})</script>'
+            ),
+        )
+        self.assertEqual(len(result.failures), 1)
+        self.assertEqual(logs.count("signals=flights home"), 2)
+        self.assertIn("ds:1_scripts=0 signals=none", logs)
+        self.assertIn("list[2] fields=[list[4],list[3]]", logs)
+        self.assertNotIn("Calling search_return_flights", logs)
+        self.pages.assert_not_called()
+
     def test_unexpected_types_and_untrusted_values_stay_out_of_logs(self):
         result, logs = self._run_smoke(
             self._reply('<script class="ds:1">callback({data:{"private-key":1}})</script>'),
@@ -110,7 +120,6 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.assertIn("got str", logs)
         self.assertIn("got list[2] fields=[int,str]", logs)
         self.assertNotIn("123456789", logs)
-        self.assertNotIn("::error ", logs)
 
     def test_challenge_with_short_payload_and_consent_stop_retries(self):
         for marker, expected in (
@@ -165,4 +174,3 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.assertIn("Calling get_booking_details", logs)
         self.assertNotIn("booking_token", logs)
         self.assertNotIn("return_search_token", logs)
-        self.assertNotIn("::error ", logs)
