@@ -8,7 +8,7 @@ from fast_flights.pb.flights_pb2 import ItinerarySummary  # pylint: disable=no-n
 from fast_flights.types import Currency
 from google.protobuf.message import DecodeError
 
-from google_flights import ResponseError
+from .google import ResponseError
 
 
 CURRENCIES = tuple(sorted(get_args(Currency)))

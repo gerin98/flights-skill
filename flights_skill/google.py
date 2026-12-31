@@ -1,8 +1,24 @@
-"""Identify Google Flights response failures without exposing URLs or page contents."""
+"""Shared Google Flights request fields and response diagnostics."""
 
 import json
+import logging
 import re
 from urllib.parse import urlsplit
+
+
+# Only the opt-in smoke test sends these diagnostics to the console.
+SEARCH_LOG = logging.getLogger("flights.search.diagnostics")
+
+
+# Google uses place IDs for metro areas and airport codes for individual airports.
+# https://github.com/punitarani/fli/blob/main/fli/models/google_flights/explore.py
+_METROS = {"NYC": "/m/02_286", "PAR": "/m/05qtj"}
+
+
+def location_filter(code):
+    """Encode an airport or metro in the Explore and booking request format."""
+    place = [_METROS[code], 4] if code in _METROS else [code, 0]
+    return [[place]]
 
 
 class ResponseError(ValueError):

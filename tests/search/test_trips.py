@@ -6,15 +6,15 @@ from copy import deepcopy
 import unittest
 from unittest.mock import call, patch
 
-from flight_search import search_flights
-from flight_selection import decode_booking_token
-from google_flights import AccessError, ResponseError
-from request_controls import RequestLimitError
-from search_options import SEARCH_PROPERTIES
-from tests.test_flight_search import itinerary, leg, response
-from trip_search import (
-    DATES_SCHEMA, MAX_SEARCH_DAYS, TOP_N_PROPERTY, pair_round_trip, search_dates, validate_top_n,
+from flights_skill.google import AccessError, ResponseError
+from flights_skill.search import search_dates, search_flights
+from flights_skill.search.options import SEARCH_PROPERTIES
+from flights_skill.search.selection import decode_booking_token
+from flights_skill.search.trips import (
+    DATES_SCHEMA, MAX_SEARCH_DAYS, TOP_N_PROPERTY, pair_round_trip, validate_top_n,
 )
+from flights_skill.session import RequestLimitError
+from tests.fixtures import itinerary, leg, mock_search_pages, response
 
 
 def flight(amount, token, *, stage="booking"):
@@ -38,7 +38,7 @@ def search_result(*flights, **overrides):
     }
 
 
-@patch("flight_search.search_flights")
+@patch("flights_skill.search.trips.search_flights")
 class DateSearchTests(unittest.TestCase):
     """Rank only usable fares, preserving coverage and continuation details."""
 
@@ -47,7 +47,7 @@ class DateSearchTests(unittest.TestCase):
             search_result(flight(amount, str(day), stage="return_search"))
             for day, amount in enumerate([1100, 390, 390])
         ]
-        with patch("flight_search.search_return_flights") as returns:
+        with patch("flights_skill.search.trips.search_return_flights") as returns:
             result = search_dates(
                 "jfk", "cdg", "2028-02-28", "2028-03-01", trip_duration=2, adults=2,
             )
@@ -149,7 +149,7 @@ class DateSearchTests(unittest.TestCase):
         search.assert_not_called()
 
 
-@patch("flight_search.search_return_flights")
+@patch("flights_skill.search.trips.search_return_flights")
 class ReturnPairTests(unittest.TestCase):
     """Take complete fares from the matching return options, once per distinct outbound."""
 
@@ -248,7 +248,7 @@ class ReturnPairTests(unittest.TestCase):
         returns.assert_not_called()
 
 
-@patch("flight_search.fetch_flights_html")
+@mock_search_pages
 class TripIntegrationTests(unittest.TestCase):
     """Drive real parsing, filtering and selection tokens with synthetic Google pages."""
 

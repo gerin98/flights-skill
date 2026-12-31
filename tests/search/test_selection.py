@@ -5,13 +5,14 @@
 from base64 import urlsafe_b64encode
 import json
 import unittest
-from unittest.mock import patch
 
-import mcp_server
-from flight_search import search_flights, search_return_flights
-from flight_selection import decode_selection, encode_selection, raw_selection, selected_query
-from search_options import SearchRequest
-from tests.test_flight_search import itinerary, leg, response
+from flights_skill import server
+from flights_skill.search import search_flights, search_return_flights
+from flights_skill.search.options import SearchRequest
+from flights_skill.search.selection import (
+    decode_selection, encode_selection, raw_selection, selected_query,
+)
+from tests.fixtures import itinerary, leg, mock_search_pages, response
 
 
 class FlightSelectionTests(unittest.TestCase):
@@ -45,10 +46,10 @@ class FlightSelectionTests(unittest.TestCase):
         self.assertEqual(query.get_seat_type(), "business")
         self.assertEqual(query.pb().baggage.checked_bags, 1)
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_matching_return_has_combined_fare_and_complete_booking_link(self, fetch):
         fetch.return_value = response(best=[self.return_flight], selected=self.outbound)
-        reply = mcp_server.handle_request({
+        reply = server.handle_request({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
                 "name": "search_return_flights", "arguments": {"selection_token": self.token},
             },
@@ -68,7 +69,7 @@ class FlightSelectionTests(unittest.TestCase):
         self.assertEqual(selected[1], raw_selection(self.return_flight[0]))
         self.assertEqual(returning["booking_url"], selected_query(request, selected).url())
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_unconfirmed_outbound_is_rejected(self, fetch):
         wrong = itinerary(segments=[leg(destination="LAX")])[0]
         for selected in (None, wrong):
@@ -77,7 +78,7 @@ class FlightSelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "did not confirm"):
                     search_return_flights(self.token)
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_incomplete_return_response_retries_with_same_selection(self, fetch):
         fetch.side_effect = [
             response(best=[self.return_flight]),
@@ -88,7 +89,7 @@ class FlightSelectionTests(unittest.TestCase):
         first, second = [call.args[0] for call in fetch.call_args_list]
         self.assertEqual(first.to_bytes(), second.to_bytes())
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_return_retry_keeps_valid_options_when_a_nearby_airport_is_suggested(self, fetch):
         nearby = itinerary(segments=[leg(
             origin="SFO", destination="LGA", departure_date=[2026, 12, 10],
@@ -108,7 +109,7 @@ class FlightSelectionTests(unittest.TestCase):
         self.assertEqual(valid_result["price"], "$831")
         self.assertIn("booking_token", valid_result)
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_outbound_and_one_way_results_have_correct_continuations(self, fetch):
         fetch.return_value = response(best=[itinerary()])
         round_trip = search_flights("JFK", "SFO", "2026-12-01", return_date="2026-12-10")
@@ -117,7 +118,7 @@ class FlightSelectionTests(unittest.TestCase):
         self.assertIn("booking_token", one_way["flights"][0])
         self.assertIn("booking_url", one_way["flights"][0])
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_invalid_or_wrong_stage_tokens_do_not_fetch(self, fetch):
         one_way = SearchRequest(origin="JFK", destination="SFO", date="2026-12-01")
         for token in ("bad", "x" * 24001, encode_selection(one_way, [self.selected])):

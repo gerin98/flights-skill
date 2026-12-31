@@ -5,7 +5,7 @@ from datetime import date as Date
 import json
 import re
 
-from search_options import METRO_AIRPORTS, SearchRequest
+from .options import METRO_AIRPORTS, SearchRequest
 
 
 def raw_selection(flight):

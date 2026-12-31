@@ -5,17 +5,19 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from google_flights import AccessError, ResponseError
-from request_controls import CACHE_SECONDS, COOLDOWN, MIN_INTERVAL, LookupSession, wait_for_request
-from tests.test_flight_search import itinerary, response
-from trip_search import search_dates
+from flights_skill.google import AccessError, ResponseError
+from flights_skill.search import search_dates
+from flights_skill.session import (
+    CACHE_SECONDS, COOLDOWN, MIN_INTERVAL, LookupSession, wait_for_request,
+)
+from tests.fixtures import itinerary, response
 
 
 class RequestControlTests(unittest.TestCase):
     """The stdio session is isolated and its nested requests share a budget."""
 
     def setUp(self):
-        self.clock = self.enterContext(patch("request_controls.time"))
+        self.clock = self.enterContext(patch("flights_skill.session.time"))
         self.clock.monotonic.return_value = 100
         self.session = LookupSession()
         self.lookup = Mock(return_value={"flights": [{"price_amount": 420}]})
@@ -37,7 +39,7 @@ class RequestControlTests(unittest.TestCase):
         self.assertNotIn("cache_age_seconds", self.run_search())
         self.assertEqual(self.lookup.call_count, 2)
 
-    @patch("request_controls.CACHE_SIZE", 2)
+    @patch("flights_skill.session.CACHE_SIZE", 2)
     def test_lru_keys_include_tool_and_arguments_but_ignore_object_order(self):
         args = {"date": "2027-06-15", "currency": "EUR"}
         self.session.run("one", args, self.lookup)
@@ -100,8 +102,8 @@ class RequestControlTests(unittest.TestCase):
         self.assertEqual(self.clock.sleep.call_count, 3)
         self.clock.sleep.assert_called_with(MIN_INTERVAL)
 
-    @patch("request_controls.MAX_REQUESTS", 1)
-    @patch("flight_search._search_client")
+    @patch("flights_skill.session.MAX_REQUESTS", 1)
+    @patch("flights_skill.search.transport._search_client")
     def test_budget_keeps_successful_dates_and_resets_on_next_call(self, client):
         get = client.return_value.get
         get.return_value.status_code = 200

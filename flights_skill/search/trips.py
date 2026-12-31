@@ -3,9 +3,10 @@
 from datetime import date as Date, timedelta
 from math import isfinite
 
-from google_flights import ResponseError
-from request_controls import RequestLimitError
-from search_options import SEARCH_PROPERTIES, SEARCH_SCHEMA, SearchRequest, _date
+from ..google import ResponseError
+from ..session import RequestLimitError
+from .options import SEARCH_PROPERTIES, SEARCH_SCHEMA, SearchRequest, parse_date
+from .routes import search_outbounds, search_return_flights
 
 
 MAX_SEARCH_DAYS = 14
@@ -45,9 +46,23 @@ DATES_SCHEMA = {
 }
 
 
+def search_flights(
+    origin: str, destination: str, date: str, *, limit: int | None = None, top_n=None, **options,
+) -> dict:
+    """Return filtered journeys and optionally expand specific round-trip pairs."""
+    request = SearchRequest(origin=origin, destination=destination, date=date, **options)
+    if top_n is not None:
+        validate_top_n(top_n, request.return_date)
+    result = search_outbounds(request)
+    if top_n is not None:
+        result = pair_round_trip(result, top_n, limit=limit)
+    result["flights"] = result["flights"][:limit]
+    return result
+
+
 def _departure_dates(start_date, end_date, duration):
-    start = _date(start_date, "start_date")
-    end = _date(end_date, "end_date")
+    start = parse_date(start_date, "start_date")
+    end = parse_date(end_date, "end_date")
     count = (end - start).days + 1
     if count <= 0:
         raise ValueError("end_date must be on or after start_date")
@@ -78,15 +93,12 @@ def _usable(flight, stage):
 
 
 def _date_results(request, departures, options):
-    # flight_search also calls pair_round_trip for an explicit top_n.
-    import flight_search  # pylint: disable=import-outside-toplevel,cyclic-import
-
     results = {"dates": [], "failed_dates": [], "empty_dates": [],
                "unavailable_dates": [], "partial_dates": []}
     stage = "return_search" if request.return_date else "booking"
     for index, (date, returning) in enumerate(departures):
         try:
-            data = flight_search.search_flights(
+            data = search_flights(
                 request.origin, request.destination, date, return_date=returning, **options,
             )
             if data["currency"] != request.currency:
@@ -190,8 +202,6 @@ def _return_pairs(returns):
 
 def pair_round_trip(result, top_n, *, limit=None):
     """Add bookable pairs while keeping the original outbound search options."""
-    import flight_search  # pylint: disable=import-outside-toplevel,cyclic-import
-
     validate_top_n(top_n, result["search"].get("return_date"))
     outbounds = _cheapest_outbounds(result["flights"], top_n)
     pairs = []
@@ -200,7 +210,7 @@ def pair_round_trip(result, top_n, *, limit=None):
     for token, outbound in outbounds.items():
         checked += 1
         try:
-            returns = flight_search.search_return_flights(token)
+            returns = search_return_flights(token)
             if returns["currency"] != result["currency"]:
                 raise ResponseError("Returned prices use another currency")
         except ResponseError as error:

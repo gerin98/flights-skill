@@ -8,9 +8,8 @@ from io import StringIO
 import unittest
 from unittest.mock import Mock, patch
 
-import live_smoke
-from tests.test_booking_details import fare_html
-from tests.test_flight_search import itinerary, leg, response
+from tests import live_smoke
+from tests.fixtures import fare_html, itinerary, leg, mock_search_pages, response
 
 
 def flight_on(day, origin, destination):
@@ -24,8 +23,8 @@ def flight_on(day, origin, destination):
 class SmokeChecks(unittest.TestCase):
     """Ensure the local smoke test fails on a seller-only response."""
 
-    @patch("booking_details._fetch_booking_pages")
-    @patch("flight_search.fetch_flights_html")
+    @patch("flights_skill.booking.details.fetch_booking_pages")
+    @mock_search_pages
     def test_round_trip_requires_real_fare_terms(self, fetch, pages):
         today = datetime.now(UTC).date()
         departure = today + timedelta(days=56)
@@ -46,19 +45,20 @@ class SmokeChecks(unittest.TestCase):
         self.assertEqual(pages.call_count, 2)
 
 
-@patch("request_controls.MIN_INTERVAL", 0)
+@patch("flights_skill.session.MIN_INTERVAL", 0)
 class SmokeDiagnosticTests(unittest.TestCase):
     """Check the local live test's console diagnostics with synthetic responses."""
 
     def setUp(self):
-        self.client = self.enterContext(patch("flight_search._search_client")).return_value
-        self.pages = self.enterContext(patch("booking_details._fetch_booking_pages"))
+        create_client = self.enterContext(patch("flights_skill.search.transport._search_client"))
+        self.client = create_client.return_value
+        self.pages = self.enterContext(patch("flights_skill.booking.details.fetch_booking_pages"))
 
     @staticmethod
     def _reply(html, *, status=200, path="/travel/flights"):
         return Mock(
-            url=f"https://www.google.com{path}?token=private-query",
-            status_code=status, text=html, headers={"set-cookie": "private-cookie"},
+            url=f"https://www.google.com{path}?token=LEAKTEST-query",
+            status_code=status, text=html, headers={"set-cookie": "LEAKTEST-cookie"},
         )
 
     def _run_smoke(self, *responses):
@@ -71,15 +71,16 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.assertEqual((reporter.level, reporter.handlers), before)
         self.assertFalse(result.errors, result.errors)
         logs = output.getvalue() + "\n".join(reason for _, reason in result.failures)
-        self.assertNotIn("private", logs)
+        # A traceback can include a checkout under /private on macOS.
+        self.assertNotIn("LEAKTEST", logs)
         self.assertNotIn("https://", logs)
         return result, logs
 
     def test_repeated_short_payload_reports_the_shape_without_contents(self):
         short = self._reply(
-            '<body>Oops, something went wrong. private-body'
+            '<body>Oops, something went wrong. LEAKTEST-body'
             '<script>var message = "unusual traffic"</script>'
-            '<script class="ds:1">callback({data:[13,null,[["private-token"]]]})</script>'
+            '<script class="ds:1">callback({data:[13,null,[["LEAKTEST-token"]]]})</script>'
             '</body>'
         )
         result, logs = self._run_smoke(short, short, short)
@@ -111,9 +112,9 @@ class SmokeDiagnosticTests(unittest.TestCase):
 
     def test_unexpected_types_and_untrusted_values_stay_out_of_logs(self):
         result, logs = self._run_smoke(
-            self._reply('<script class="ds:1">callback({data:{"private-key":1}})</script>'),
-            self._reply('<script class="ds:1">callback({data:"private-text"})</script>'),
-            self._reply('<script class="ds:1">callback({data:[123456789,"private"]})</script>'),
+            self._reply('<script class="ds:1">callback({data:{"LEAKTEST-key":1}})</script>'),
+            self._reply('<script class="ds:1">callback({data:"LEAKTEST-text"})</script>'),
+            self._reply('<script class="ds:1">callback({data:[123456789,"LEAKTEST"]})</script>'),
         )
         self.assertEqual(len(result.failures), 1)
         self.assertIn("got object[1]", logs)
@@ -123,9 +124,9 @@ class SmokeDiagnosticTests(unittest.TestCase):
 
     def test_challenge_with_short_payload_and_consent_stop_retries(self):
         for marker, expected in (
-            ('<form id="captcha-form">private</form>', "captcha"),
-            ("Our systems have detected unusual traffic. private", "unusual traffic"),
-            ("Before you continue to Google, private", "consent"),
+            ('<form id="captcha-form">LEAKTEST</form>', "captcha"),
+            ("Our systems have detected unusual traffic. LEAKTEST", "unusual traffic"),
+            ("Before you continue to Google, LEAKTEST", "consent"),
         ):
             with self.subTest(marker=marker):
                 self.client.get.reset_mock()
@@ -137,20 +138,20 @@ class SmokeDiagnosticTests(unittest.TestCase):
         self.pages.assert_not_called()
 
     def test_redirect_paths_and_queries_are_redacted(self):
-        result, logs = self._run_smoke(self._reply("private", path="/sorry/private"))
+        result, logs = self._run_smoke(self._reply("LEAKTEST", path="/sorry/LEAKTEST"))
         self.assertEqual(len(result.failures), 1)
         self.assertIn("HTTP 200 path=other", logs)
         self.assertIn("traffic challenge", logs)
         self.client.get.assert_called_once()
 
-    @patch("mcp_server.get_booking_details")
+    @patch("flights_skill.server.get_booking_details")
     def test_mismatched_booking_url_is_never_printed(self, lookup):
         today = datetime.now(UTC).date()
         outbound = flight_on(today + timedelta(days=56), "JFK", "LAX")
         inbound = flight_on(today + timedelta(days=63), "LAX", "JFK")
         lookup.return_value = {
             "currency": "USD", "price_scope": "round-trip_all_passengers",
-            "booking_url": "https://www.google.com/travel/flights?tfs=private-selection",
+            "booking_url": "https://www.google.com/travel/flights?tfs=LEAKTEST-selection",
         }
         result, logs = self._run_smoke(
             self._reply(response(best=[outbound])),

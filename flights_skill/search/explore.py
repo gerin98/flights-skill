@@ -8,20 +8,17 @@ from urllib.parse import urlencode
 from fast_flights.querying import SEAT_LOOKUP, TRIP_LOOKUP
 import primp
 
-from fare_currency import CURRENCIES, check_quote_currency, format_price
-from flight_search import search_flights
-from google_flights import AccessError, ResponseError
-from request_controls import RequestLimitError, wait_for_request
-from search_options import CABINS, SEARCH_PROPERTIES, _date
+from ..currency import CURRENCIES, check_quote_currency, format_price
+from ..google import AccessError, ResponseError, location_filter
+from ..session import RequestLimitError, wait_for_request
+from .options import CABINS, SEARCH_PROPERTIES, parse_date
+from .trips import search_flights
 
 
 _URL = (
     "https://www.google.com/_/FlightsFrontendUi/data/"
     "travel.frontend.flights.FlightsFrontendService/GetExploreDestinations"
 )
-# Google place IDs. The two supported metro codes match the selected-flight form.
-# https://github.com/punitarani/fli/blob/main/fli/models/google_flights/explore.py
-_METROS = {"NYC": "/m/02_286", "PAR": "/m/05qtj"}
 REGIONS = {
     "ANYWHERE": "/m/02j71", "AFRICA": "/m/0dg3n1", "ASIA": "/m/0j0k",
     "EUROPE": "/m/02j9z", "NORTH_AMERICA": "/m/059g4", "OCEANIA": "/m/05nrg",
@@ -57,9 +54,11 @@ def _airport(code):
 
 
 def _validate(search, limit):
-    departure = _date(search["date"], "date")
+    departure = parse_date(search["date"], "date")
     returning = search.get("return_date")
-    nights = (_date(returning, "return_date") - departure).days if returning is not None else None
+    nights = None
+    if returning is not None:
+        nights = (parse_date(returning, "return_date") - departure).days
     if nights is not None and nights < 0:
         raise ValueError("return_date must be on or after date")
     if search["cabin"] not in CABINS:
@@ -83,14 +82,13 @@ def _validate(search, limit):
 def _explore_body(search, region, nights):
     # The Explore filter has one geographic slice. Pin the trip length so a
     # round-trip request cannot silently become a flexible one-way quote.
-    origin = search["origin"]
-    place = [_METROS[origin], 4] if origin in _METROS else [origin, 0]
+    origin = location_filter(search["origin"])
     stops = search.get("max_stops")
     # The map offers three stop limits. Apply larger limits only after decoding.
     stop_filter = stops + 1 if stops in (0, 1, 2) else 0
     duration = search.get("max_duration_minutes")
     route = [
-        [[place]], [[[REGIONS[region], 6]]], [4, 23, nights, nights] if nights else None,
+        origin, [[[REGIONS[region], 6]]], [4, 23, nights, nights] if nights else None,
         stop_filter, None, None, search["date"],
         [duration] if duration else None,
     ]

@@ -8,12 +8,14 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
-from booking_details import BOOK_BUTTON, _fetch_booking_pages, get_booking_details
-from flight_selection import encode_selection
-from google_flights import AccessError
-from request_controls import LookupSession
-from search_options import SearchRequest
-from tests.test_booking_details import fare_html
+from flights_skill.booking import get_booking_details
+from flights_skill.booking.browser import fetch_booking_pages
+from flights_skill.booking.fares import BOOK_BUTTON
+from flights_skill.google import AccessError
+from flights_skill.search.options import SearchRequest
+from flights_skill.search.selection import encode_selection
+from flights_skill.session import LookupSession
+from tests.fixtures import fare_html
 
 
 URL = "https://www.google.com/travel/flights/search?tfs=private&hl=en&curr=USD"
@@ -23,7 +25,7 @@ class BookingBrowserTests(unittest.TestCase):
     """Exercise the real fetch loop with an isolated fake browser."""
 
     def setUp(self):
-        playwright = self.enterContext(patch("booking_details.sync_playwright"))
+        playwright = self.enterContext(patch("flights_skill.booking.browser.sync_playwright"))
         launch = playwright.return_value.__enter__.return_value.chromium.launch
         self.browser = launch.return_value
         self.page = self.browser.new_page.return_value
@@ -43,7 +45,7 @@ class BookingBrowserTests(unittest.TestCase):
         self.addCleanup(check_closed)
 
     def test_browser_uses_installed_desktop_version_for_selected_itinerary(self):
-        _fetch_booking_pages(URL)
+        fetch_booking_pages(URL)
         self.browser.new_page.assert_called_with(
             locale="en-US", user_agent="Chrome/159.0.0.0 Safari/537.36",
         )
@@ -56,7 +58,7 @@ class BookingBrowserTests(unittest.TestCase):
         ]
         self.buttons.inner_text.return_value = "Find and book cheap flights worldwide"
         with self.assertLogs(level="WARNING") as logs:
-            self.assertEqual(_fetch_booking_pages(URL), [fare_html()])
+            self.assertEqual(fetch_booking_pages(URL), [fare_html()])
         self.assertIn("Find and book cheap flights worldwide", logs.output[0])
         self.assertEqual(self.page.goto.call_count, 2)
 
@@ -79,14 +81,14 @@ class BookingBrowserTests(unittest.TestCase):
         self.buttons.inner_text.return_value = "Oops, something went wrong."
         expected = "GetBookingResults HTTP 200, error code 13"
         with self.assertRaisesRegex(RuntimeError, expected) as err:
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         self.assertNotIn("private", str(err.exception))
 
     def test_expands_view_options_before_any_continue_button(self):
         self.page.content.side_effect = ["<button>View options</button>", fare_html()]
         self.options.count.side_effect = [1, 0]
         self.buttons.count.return_value = 0
-        pages = _fetch_booking_pages(URL)
+        pages = fetch_booking_pages(URL)
         self.assertIn(fare_html(), pages)
         self.page.get_by_role.assert_called_once_with("button", name="View options", exact=True)
         self.page.locator.assert_called_with(BOOK_BUTTON)
@@ -98,7 +100,7 @@ class BookingBrowserTests(unittest.TestCase):
 
     def test_failed_navigation_falls_back_with_unchanged_itinerary(self):
         self.page.goto.side_effect = [BrowserTimeout("timeout"), Mock(status=200)]
-        self.assertEqual(_fetch_booking_pages(URL), [fare_html()])
+        self.assertEqual(fetch_booking_pages(URL), [fare_html()])
         first, second = [urlsplit(call.args[0]) for call in self.page.goto.call_args_list]
         self.assertEqual(first.path, "/travel/flights/search")
         self.assertEqual(second.path, "/travel/flights/booking")
@@ -112,7 +114,7 @@ class BookingBrowserTests(unittest.TestCase):
         ready = self.buttons.or_.return_value.or_.return_value.filter.return_value
         ready.first.wait_for.side_effect = BrowserTimeout("wait for " + URL)
         with self.assertRaises(RuntimeError) as failure:
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         message = str(failure.exception)
         self.assertRegex(message, "search: .*TimeoutError.*HTTP 200.*code 13.*booking: ")
         self.assertIn("fare buttons=0", message)
@@ -122,14 +124,14 @@ class BookingBrowserTests(unittest.TestCase):
     def test_no_browser_error_details_or_url_leak(self):
         self.page.goto.side_effect = BrowserError("net::ERR_CONNECTION_RESET at " + URL)
         with self.assertRaisesRegex(RuntimeError, "navigation failed.*ERR_CONNECTION_RESET") as err:
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         self.assertNotIn("private", str(err.exception))
 
     def test_http_error_and_empty_page_do_not_pass_as_fares(self):
         self.page.goto.side_effect = [Mock(status=503), Mock(status=200)]
         self.page.content.return_value = "<html>private</html>"
         with self.assertRaisesRegex(RuntimeError, "HTTP 503.*No readable.*missing ds:1"):
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
 
     def test_session_redirect_can_settle_before_reading_fares(self):
         self.page.url = "https://www.google.com/sgsync?private"
@@ -140,14 +142,14 @@ class BookingBrowserTests(unittest.TestCase):
             self.assertTrue(matches(self.page.url))
 
         self.page.wait_for_url.side_effect = redirect
-        self.assertEqual(_fetch_booking_pages(URL), [fare_html()])
+        self.assertEqual(fetch_booking_pages(URL), [fare_html()])
         self.page.wait_for_url.assert_called_once()
         self.page.goto.assert_called_once()
 
     def test_consent_page_stops_before_click_or_retry(self):
         self.page.url = "https://consent.google.com/m"
         with self.assertRaisesRegex(RuntimeError, "consent"):
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         self.page.goto.assert_called_once()
         self.options.first.click.assert_not_called()
 
@@ -155,7 +157,7 @@ class BookingBrowserTests(unittest.TestCase):
     def test_traffic_challenge_with_http_200_stops_without_retry_or_url_leak(self):
         self.page.url = "https://www.google.com/sorry/index?continue=private"
         with self.assertRaisesRegex(RuntimeError, "traffic challenge.*HTTP 200") as failure:
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         self.assertNotIn("private", str(failure.exception))
         self.page.goto.assert_called_once()
         self.options.first.click.assert_not_called()
@@ -165,7 +167,7 @@ class BookingBrowserTests(unittest.TestCase):
         self.page.url = url
         cad = fare_html().replace(" US dollars", "\u00a0Canadian dollars")
         self.page.content.side_effect = [fare_html(), fare_html(), cad]
-        self.assertEqual(_fetch_booking_pages(url), [cad])
+        self.assertEqual(fetch_booking_pages(url), [cad])
         self.assertEqual(self.page.goto.call_count, 2)
 
     def test_earlier_refusal_cannot_be_hidden_by_later_successful_cards(self):
@@ -179,11 +181,11 @@ class BookingBrowserTests(unittest.TestCase):
         self.page.goto.side_effect = navigate
         self.options.count.return_value = 1
         with self.assertRaisesRegex(AccessError, "GetBookingResults HTTP 429"):
-            _fetch_booking_pages(URL)
+            fetch_booking_pages(URL)
         self.page.goto.assert_called_once()
         self.options.first.click.assert_not_called()
 
-    @patch("request_controls.MIN_INTERVAL", 0)
+    @patch("flights_skill.session.MIN_INTERVAL", 0)
     def test_timed_out_fare_expansion_keeps_partial_cards_out_of_cache(self):
         request = SearchRequest(origin="JFK", destination="SFO", date="2027-04-19")
         token = encode_selection(request, [[{

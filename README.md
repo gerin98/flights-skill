@@ -31,7 +31,7 @@ uv run --locked --managed-python playwright install chromium
 
 ### Command line
 
-Use airport codes and future dates in `YYYY-MM-DD` format. The original route command still works.
+Use airport codes and future dates in `YYYY-MM-DD` format. From the checkout, `python search.py` and `python -m flights_skill` accept the same arguments.
 
 ```sh
 uv run --locked --managed-python python search.py JFK SFO 2027-05-01
@@ -95,17 +95,39 @@ The MCP process caches up to 64 complete results in memory for two minutes. A ca
 
 ## Development
 
+### Project layout
+
+| Path | Responsibility |
+| --- | --- |
+| [`flights_skill/cli.py`](flights_skill/cli.py) and [`server.py`](flights_skill/server.py) | Parse CLI arguments and handle MCP requests. Both call the same search and booking functions. |
+| [`flights_skill/search/`](flights_skill/search/) | Start with `trips.py` for date comparisons and round trips, `routes.py` for outbounds and returns, or `explore.py` for destinations. `transport.py` fetches pages and `results.py` parses them. |
+| [`flights_skill/booking/`](flights_skill/booking/) | `details.py` collects fare tiers, `browser.py` drives Playwright, `fares.py` parses fare cards, and `request.py` builds requests offline. |
+| [`flights_skill/`](flights_skill/) | `google.py` handles shared Google fields and diagnostics, `session.py` manages caching and request limits, and `currency.py` handles prices. |
+| [`tests/`](tests/) | Search, booking and interface tests live in separate directories. `fixtures.py` builds the synthetic responses they share. |
+
+The small Python files at the repository root keep existing commands and imports working. Put new implementation code in `flights_skill/`.
+
+### Offline checks
+
 ```sh
 uv sync --locked --managed-python --dev
 git ls-files -z '*.py' | xargs -0 uv run --locked --managed-python pylint
-uv run --locked --managed-python python -m unittest discover -s tests -v
+uv run --locked --managed-python python -m unittest discover -s tests -t . -v
 ```
 
 [CI](.github/workflows/ci.yml) runs lint and tests on pushes, pull requests, and Mondays at 14:17 UTC. These tests use synthetic responses and never contact Google.
 
 ### Inspect a fare request offline
 
-Pass a complete MCP booking token to `booking_request.prepare_booking_request(booking_token)`.
+Pass a complete MCP booking token to the offline request builder.
+
+```python
+from flights_skill.booking import prepare_booking_request
+
+request = prepare_booking_request(booking_token)
+```
+
+The original `booking_request.prepare_booking_request` import also works.
 The result contains the `itinerary_url`, the `GetBookingResults` endpoint path in
 `rpc_path`, and the form bytes in `body`. The URL’s `tfs` parameter uses the
 [fast-flights Info protobuf](https://github.com/AWeirdDev/flights/blob/4261437c506b228d20969910178a19e6d1bd2592/fast_flights/pb/flights.proto)

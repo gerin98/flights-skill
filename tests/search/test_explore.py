@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from flight_explore import EXPLORE_SCHEMA, search_explore
-from google_flights import AccessError, ResponseError
-from request_controls import RequestLimitError
+from flights_skill.google import AccessError, ResponseError
+from flights_skill.search.explore import EXPLORE_SCHEMA, search_explore
+from flights_skill.session import RequestLimitError
 
 
 DAY = "2027-11-02"
@@ -46,8 +46,8 @@ class ExploreTests(unittest.TestCase):
     """Preserve search constraints and quote scope across discovery and follow-up."""
 
     def setUp(self):
-        self.wait = self.enterContext(patch("flight_explore.wait_for_request"))
-        client = self.enterContext(patch("flight_explore.primp.Client"))
+        self.wait = self.enterContext(patch("flights_skill.search.explore.wait_for_request"))
+        client = self.enterContext(patch("flights_skill.search.explore.primp.Client"))
         self.post = client.return_value.post
         self.response = self.post.return_value
         self.response.status_code = 200
@@ -57,7 +57,7 @@ class ExploreTests(unittest.TestCase):
             _prices(_quote("/m/m", "YUL", 93), _quote("/m/u", "YVR", None)),
             _places(("/m/u", "Vancouver", "Canada")),
         )
-        self.routes = self.enterContext(patch("flight_explore.search_flights"))
+        self.routes = self.enterContext(patch("flights_skill.search.explore.search_flights"))
 
     def filters(self):
         body = self.post.call_args.kwargs["content"].decode("ascii")

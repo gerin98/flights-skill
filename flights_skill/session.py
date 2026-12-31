@@ -6,7 +6,7 @@ from copy import deepcopy
 import json
 import time
 
-from google_flights import AccessError, ResponseError
+from .google import AccessError, ResponseError
 
 
 # The CLI and stdio server dispatch one tool call at a time. All nested route,

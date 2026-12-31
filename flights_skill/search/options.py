@@ -6,8 +6,8 @@ import re
 
 from fast_flights import FlightQuery, Passengers, create_query
 
-from fare_currency import CURRENCIES
-from flight_filters import (
+from ..currency import CURRENCIES
+from .filters import (
     ALLIANCES, FILTER_MINIMUMS, MAX_AIRLINES, MAX_INT32, SORT_FIELDS, WINDOW_PATTERN,
     journey_filters, validate_filters,
 )
@@ -29,7 +29,8 @@ COUNT_LIMITS = {
 PASSENGER_FIELDS = ("adults", "children", "infants_in_seat", "infants_on_lap")
 
 
-def _date(value, name):
+def parse_date(value, name):
+    """Validate a calendar date and identify its input field in errors."""
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         raise ValueError(f"{name} must be a date in YYYY-MM-DD format")
     try:
@@ -76,8 +77,8 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             setattr(self, name, value.upper())
         if self.origin == self.destination:
             raise ValueError("origin and destination must be different airports")
-        departure = _date(self.date, "date")
-        if self.return_date is not None and _date(self.return_date, "return_date") < departure:
+        departure = parse_date(self.date, "date")
+        if self.return_date is not None and parse_date(self.return_date, "return_date") < departure:
             raise ValueError("return_date must be on or after date")
         if self.cabin not in CABINS:
             raise ValueError(f"cabin must be one of: {', '.join(CABINS)}")

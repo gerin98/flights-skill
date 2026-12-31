@@ -6,15 +6,15 @@
 from dataclasses import fields
 import unittest
 
-import mcp_server
-from search_options import CABINS, SEARCH_SCHEMA, SearchRequest
+from flights_skill import server
+from flights_skill.search.options import CABINS, SEARCH_SCHEMA, SearchRequest
 
 
 class SearchOptionsTests(unittest.TestCase):
     """Keep defaults, input validation, and the advertised tool schema consistent."""
 
     def test_schema_matches_supported_options_and_defaults(self):
-        reply = mcp_server.handle_request({"id": 1, "method": "tools/list"})
+        reply = server.handle_request({"id": 1, "method": "tools/list"})
         schema = reply["result"]["tools"][0]["inputSchema"]
         shared = SEARCH_SCHEMA["properties"]
         self.assertEqual(set(schema["properties"]), set(shared) | {"refresh", "top_n"})

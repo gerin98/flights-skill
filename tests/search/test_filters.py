@@ -5,13 +5,12 @@
 from base64 import urlsafe_b64encode
 import json
 import unittest
-from unittest.mock import patch
 
-from flight_filters import filter_flights
-from flight_search import search_flights, search_return_flights
-from flight_selection import decode_selection, encode_selection, selected_query
-from search_options import SEARCH_PROPERTIES, SearchRequest
-from tests.test_flight_search import itinerary, leg, response
+from flights_skill.search import search_flights, search_return_flights
+from flights_skill.search.filters import filter_flights
+from flights_skill.search.options import SEARCH_PROPERTIES, SearchRequest
+from flights_skill.search.selection import decode_selection, encode_selection, selected_query
+from tests.fixtures import itinerary, leg, mock_search_pages, response
 
 
 OUTBOUND = {"origin": "JFK", "destination": "SFO", "date": "2027-04-19"}
@@ -63,7 +62,7 @@ class SearchFilterTests(unittest.TestCase):
                 (journey.earliest_departure_hour, journey.latest_departure_hour), expected,
             )
 
-    @patch("flight_search.fetch_flights_html")
+    @mock_search_pages
     def test_limits_come_after_filtering_and_sorting_on_both_directions(self, fetch):
         outbound = itinerary(price=505)
         morning = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 2],

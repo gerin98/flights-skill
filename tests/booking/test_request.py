@@ -11,9 +11,9 @@ from urllib.parse import parse_qs, quote, urlsplit
 # protoc creates the message class at import time.
 from fast_flights.pb.flights_pb2 import Info  # pylint: disable=no-name-in-module
 
-from booking_request import prepare_booking_request
-from flight_selection import encode_selection, selected_query
-from search_options import SearchRequest
+from flights_skill.booking import prepare_booking_request
+from flights_skill.search.options import SearchRequest
+from flights_skill.search.selection import encode_selection, selected_query
 
 
 # Only public itinerary data. No request headers, cookies, or browser session IDs.

@@ -10,4 +10,4 @@ if ! command -v "$uv_bin" >/dev/null 2>&1; then
     exit 127
 fi
 
-exec "$uv_bin" run --locked --managed-python --no-progress python -u mcp_server.py
+exec "$uv_bin" run --locked --managed-python --no-progress python -u -m flights_skill.server
