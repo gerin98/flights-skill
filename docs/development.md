@@ -9,6 +9,7 @@
 | [`flights_skill/version.py`](../flights_skill/version.py) | Identify the running build and check local files for updates. |
 | [`flights_skill/cli.py`](../flights_skill/cli.py) and [`server.py`](../flights_skill/server.py) | Parse CLI arguments and handle MCP requests. Both call the same search functions. |
 | [`flights_skill/search/`](../flights_skill/search/) | Start with `trips.py` for date comparisons and round trips, `routes.py` for outbounds and returns, or `explore.py` for destinations. `transport.py` fetches pages and `results.py` parses them. |
+| [`flights_skill/carousel.py`](../flights_skill/carousel.py) and [`ui/`](../flights_skill/ui/) | Prepare card data and serve a self-contained HTML template through MCP resources. |
 | [`flights_skill/tracking.py`](../flights_skill/tracking.py) and [`history.py`](../flights_skill/history.py) | Match comparable fares and record price checks and alert decisions in SQLite. |
 | [`flights_skill/booking/`](../flights_skill/booking/) | `request.py` builds a selected itinerary request offline for inspection. |
 | [`flights_skill/`](../flights_skill/) | `google.py` handles shared Google fields and diagnostics, `session.py` manages caching and request limits, and `currency.py` handles prices. |
@@ -25,6 +26,18 @@ uv run --locked --managed-python python -m unittest discover -s tests -t . -v
 ```
 
 [CI](../.github/workflows/ci.yml) runs lint and tests on pushes, pull requests, and Mondays at 14:17 UTC. These tests use synthetic responses and never contact Google.
+
+## Test the carousel in a browser
+
+The optional browser check requires Node.js 22 or newer and an installed Google Chrome. From the project root after syncing Python dependencies, use a temporary directory for Playwright Core.
+
+```sh
+browser_deps=$(mktemp -d)
+npm install --prefix "$browser_deps" --ignore-scripts --no-audit --no-fund playwright-core
+NODE_PATH="$browser_deps/node_modules" node --test tests/carousel_smoke.cjs
+```
+
+The test loads the actual resource from a local MCP process, embeds it in a sandboxed Chrome iframe and simulates host messages, booking and price checks. It uses synthetic flights and intercepts browser network requests. See [the carousel guide](carousel.md) for local usage.
 
 ## Inspect a fare request offline
 

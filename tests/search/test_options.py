@@ -15,7 +15,8 @@ class SearchOptionsTests(unittest.TestCase):
 
     def test_schema_matches_supported_options_and_defaults(self):
         reply = server.handle_request({"id": 1, "method": "tools/list"})
-        schema = reply["result"]["tools"][0]["inputSchema"]
+        tools = {t["name"]: t for t in reply["result"]["tools"]}
+        schema = tools["search_flights"]["inputSchema"]
         shared = SEARCH_SCHEMA["properties"]
         self.assertEqual(set(schema["properties"]), set(shared) | {"refresh", "top_n"})
         self.assertEqual(schema["required"], SEARCH_SCHEMA["required"])

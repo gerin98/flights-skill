@@ -5,6 +5,7 @@ import logging
 import sys
 
 from .version import NAME, VERSION, get_version
+from . import carousel
 from .search import search_dates, search_explore, search_flights, search_return_flights
 from .search.explore import EXPLORE_SCHEMA
 from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
@@ -44,6 +45,18 @@ TOOLS = {tool["name"]: tool for tool in (
         "set exclude_basic_economy=true. Seat fees remain unverified. "
         "Compare deals with sort_by=price. Open booking_url for a complete itinerary.",
     ),
+    {
+        **_tool(
+            "show_flights", carousel.SHOW_SCHEMA,
+            "Show an interactive carousel of up to ten selectable flight itineraries. "
+            "Use this directly for visual route comparisons. Accepts search_flights options. "
+            "Round trips check returns for two cheapest selectable outbounds by default. "
+            "Each price covers the entire party. Does not record tracking history.",
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+        "outputSchema": carousel.OUTPUT_SCHEMA,
+        "_meta": {"ui": {"resourceUri": carousel.URI}, "openai/outputTemplate": carousel.URI},
+    },
     _tool(
         "search_return_flights", _RETURN_SCHEMA,
         "Get matching return flights for a selected outbound with the original filters. "
@@ -71,6 +84,8 @@ TOOLS = {tool["name"]: tool for tool in (
             "use confirmed pairs. Never sends a message itself."
         ),
         "inputSchema": TRACK_SCHEMA,
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+        "_meta": {"ui": {"visibility": ["model", "app"]}, "openai/widgetAccessible": True},
     },
     {
         "name": "get_price_history",
@@ -79,6 +94,8 @@ TOOLS = {tool["name"]: tool for tool in (
             "currency, filters and top_n. Offline. Historical drops are not new alerts."
         ),
         "inputSchema": HISTORY_SCHEMA,
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "_meta": {"ui": {"visibility": ["model", "app"]}, "openai/widgetAccessible": True},
     },
     {
         "name": "get_version",
@@ -116,6 +133,7 @@ def _call_tool(name, arguments, session):
     options = dict(arguments)
     refresh = options.pop("refresh", False)
     actions = {
+        "show_flights": carousel.show_flights,
         "search_flights": search_flights,
         "search_return_flights": search_return_flights,
         "search_dates": search_dates,
@@ -134,6 +152,22 @@ def _error(msg_id, code, message):
     }
 
 
+def _resource(method, msg_id, params):
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"resources": [carousel.RESOURCE]}}
+
+    if method == "resources/templates/list":
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"resourceTemplates": []}}
+
+    if not isinstance(params, dict) or not isinstance(params.get("uri"), str):
+        return _error(msg_id, -32602, "Expected a resource URI")
+    if params["uri"] != carousel.URI:
+        return _error(msg_id, -32002, "Resource not found")
+    resource = {"uri": carousel.URI, "mimeType": carousel.RESOURCE["mimeType"],
+                "text": carousel.HTML, "_meta": carousel.RESOURCE_META}
+    return {"jsonrpc": "2.0", "id": msg_id, "result": {"contents": [resource]}}
+
+
 # Each supported JSON-RPC method returns its own protocol response.
 # pylint: disable-next=too-many-return-statements
 def handle_request(req, session=None):
@@ -142,12 +176,15 @@ def handle_request(req, session=None):
     msg_id = req.get("id")
 
     if method == "initialize":
+        params = req.get("params")
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        supported = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
         return {
             "jsonrpc": "2.0",
             "id": msg_id,
             "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
+                "protocolVersion": requested if requested in supported else supported[0],
+                "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {"name": NAME, "version": VERSION},
             }
         }
@@ -158,6 +195,9 @@ def handle_request(req, session=None):
 
     if method == "ping" and msg_id is not None:
         return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+
+    if method in ("resources/list", "resources/templates/list", "resources/read"):
+        return _resource(method, msg_id, req.get("params"))
 
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": list(TOOLS.values())}}
@@ -175,6 +215,7 @@ def handle_request(req, session=None):
                 "jsonrpc": "2.0", "id": msg_id,
                 "result": {
                     "_meta": {"server_version": VERSION},
+                    **({"structuredContent": data} if name == "show_flights" else {}),
                     "content": [{"type": "text", "text": json.dumps(data, indent=2)}],
                 },
             }

@@ -137,7 +137,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
                 del data[name]
         return {**data, "trip_type": self.trip_type}
 
-    def notes(self, *, return_options=False):
+    def notes(self, *, return_options=False, paired=False):
         """Explain the scope of Google's fares and the initial flight selection."""
         notes = [
             f"Prices are Google's quoted totals for all requested passengers in {self.currency}."
@@ -158,7 +158,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
                 "The price covers both directions for all requested passengers. "
                 "Open booking_url to review the itinerary and fare terms on Google Flights."
             )
-        elif self.return_date is not None:
+        elif self.return_date is not None and not paired:
             notes.append(
                 "Outbound options show round-trip fares. "
                 "Durations and segments describe the outbound journey. Select a return flight "

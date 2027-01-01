@@ -54,7 +54,10 @@ class BuildIdentityTests(unittest.TestCase):
     def test_runtime_inputs_affect_the_fingerprint(self):
         (self.root / "flights_skill").mkdir()
         (self.root / "flights_skill/__init__.py").touch()
-        for name in ("pyproject.toml", "uv.lock", ".python-version", "launch-mcp.sh"):
+        (self.root / "flights_skill/ui").mkdir()
+        for name in ("pyproject.toml", "uv.lock", ".python-version", "launch-mcp.sh",
+                     "flights_skill/ui/carousel.html", "flights_skill/ui/carousel.js",
+                     "flights_skill/ui/carousel.css", "flights_skill/ui/bridge.js"):
             with self.subTest(name=name):
                 path = self.root / name
                 path.write_bytes(b"before")

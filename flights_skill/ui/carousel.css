@@ -1,0 +1,150 @@
+:root {
+  color-scheme: light;
+  --bg: #fff;
+  --ink: #162334;
+  --dim: #536379;
+  --edge: #dce3eb;
+  --soft: #f4f7fa;
+  --blue: #1d54ca;
+  --action: #154fd1;
+  --badge: #00694e;
+  --tint: #def6eb;
+  --notice: #fff3d7;
+  --warn: #754a00;
+  --line: #a2b2c7;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #1e222a; --ink: #f4f6fa; --dim: #b1bfd2; --edge: #424b59; --soft: #292f39;
+  --blue: #98baff; --action: #275ac3; --tint: #123f35; --badge: #9ef3cf;
+  --notice: #48391e; --warn: #ffe0a1; --line: #7d8ca0;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, p, ol { margin: 0 }
+body {
+  color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main { width: 100%; min-width: 0; padding: 4px; container-type: inline-size }
+input, button, select, a { font: inherit; color: inherit }
+button, select, summary, a { cursor: pointer; touch-action: manipulation }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
+summary { list-style: none; font-weight: 550 }
+summary::-webkit-details-marker { display: none }
+input, button, select, .primary {
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-weight: 550;
+}
+input { padding: 7px; width: 72px }
+select { min-width: 0; height: 34px; padding: 0 6px; font-size: 13px; text-overflow: ellipsis }
+button:disabled { opacity: .4; cursor: default }
+button:enabled:hover, select:hover, summary:hover { background: var(--soft) }
+.icon {
+  flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8;
+}
+.header, h1, .controls, .navigation, .arrow, .carrier, .fare, .direction,
+.route, .line, summary, .primary, .toggle, .record, label { display: flex; align-items: center }
+.header { flex-wrap: wrap; gap: 2px 16px; padding: 4px 1px 12px }
+.header > span { color: var(--dim); font-size: 14px }
+h1 { font-size: 22px; font-weight: 680; line-height: 1.3; gap: 9px; letter-spacing: -.6px }
+h1 .icon { color: var(--blue); width: 22px; height: 22px }
+.controls, .navigation { gap: 7px }
+.controls { margin-bottom: 12px; flex-wrap: wrap }
+.navigation { margin-left: auto; font-variant-numeric: tabular-nums }
+.arrow { height: 34px; width: 34px; border-radius: 50%; justify-content: center; padding: 0 }
+.counter { color: var(--dim); font-size: 12px; margin-right: 3px }
+.strip {
+  display: grid; grid-auto-flow: column; grid-auto-columns: min(340px, calc(100% - 23px));
+  align-items: start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scrollbar-width: none; padding-bottom: 3px;
+}
+.strip::-webkit-scrollbar { display: none }
+@media (prefers-reduced-motion: no-preference) { .strip { scroll-behavior: smooth } }
+@container (min-width: 635px) { .strip { grid-auto-columns: calc((100% - 12px) / 2) } }
+@container (min-width: 965px) { .strip { grid-auto-columns: calc((100% - 24px) / 3) } }
+.strip:has(.card:only-child) { grid-auto-columns: min(100%, 440px) }
+.card {
+  min-width: 0; background: var(--bg); border: 1px solid var(--edge);
+  border-radius: 18px; scroll-snap-align: start; padding: 16px;
+  box-shadow: 0 2px 3px #081b3207;
+}
+.carrier { gap: 9px; min-width: 0 }
+.airline { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.logo {
+  width: 29px; height: 29px; flex: none; border-radius: 8px; display: grid; place-items: center;
+  background: var(--soft); color: var(--blue); font-weight: 700; font-size: 12px;
+}
+.logo img { width: 100%; height: 100%; object-fit: contain; background: white; border-radius: 7px }
+.fare { gap: 2px 6px; flex-wrap: wrap; padding: 8px 0 12px; border-bottom: 1px solid var(--edge) }
+.fare strong { font-size: 26px; letter-spacing: -.8px; line-height: 1.3; overflow-wrap: anywhere }
+.fare > span { font-size: 12px; color: var(--dim) }
+.fare .badge {
+  margin-left: auto; font-size: 11px; font-weight: 650; color: var(--badge);
+  background: var(--tint); padding: 3px 8px; border-radius: 99px;
+}
+.journey { padding: 12px 0; border-bottom: 1px dashed var(--edge) }
+.direction { gap: 5px; font-size: 12px; font-weight: 580; color: var(--dim) }
+.direction .icon { color: var(--blue); width: 15px; height: 15px }
+.route { margin-top: 6px; justify-content: space-between; font-variant-numeric: tabular-nums }
+.airport { display: grid; min-width: 63px }
+.airport:last-child { text-align: right }
+.airport strong { font-size: 21px; letter-spacing: -.55px; line-height: 1.2; font-weight: 630 }
+.airport span { color: var(--dim); font-size: 12px; margin-top: 2px; letter-spacing: .5px }
+sup { font-size: 10px; margin-left: 1px; vertical-align: top; color: var(--blue) }
+.path { flex: 1; max-width: 146px; text-align: center; color: var(--dim); font-size: 11px }
+.line { color: var(--blue); height: 14px; gap: 3px }
+.line::before, .line::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
+.plane { width: 16px; height: 16px; stroke-width: 1.2; fill: currentColor }
+.connection { color: var(--dim); font-size: 12px; margin-top: 4px; text-align: center }
+summary, .toggle { color: var(--ink); gap: 6px; font-size: 13px; border-radius: 6px }
+.down { margin-left: auto; width: 15px }
+details[open] > summary .down, [aria-expanded=true] .down { transform: rotate(180deg) }
+.details summary { padding: 12px 0 }
+.segments {
+  list-style: none; border-radius: 10px; background: var(--soft); padding: 12px;
+  font-size: 13px; margin: 0 0 10px; color: var(--dim);
+}
+.segments strong { color: var(--ink) }
+.wait { color: var(--blue); margin: 8px 0 }
+.primary {
+  background: var(--action); color: #fff; border: 0; gap: 6px; min-height: 40px;
+  justify-content: center; text-decoration: none; font-size: 14px; font-weight: 600;
+}
+.primary:hover, button.primary:enabled:hover { background: #113ea7 }
+.notice, .empty { border-radius: 12px; padding: 12px; margin-bottom: 12px; background: var(--soft) }
+.notice { color: var(--warn); background: var(--notice) }
+.fine, .terms, .panel { font-size: 12px; color: var(--dim) }
+.fine { margin: 9px 0 4px }
+.terms summary { width: fit-content; color: var(--dim); padding: 3px 0 }
+.terms p, .panel p { margin: 6px 0 }
+.tracking { margin-top: 6px }
+.toggle { background: none; padding: 8px 0; font-weight: 600; border: none; color: var(--blue) }
+.panel { padding: 14px; background: var(--soft); border-radius: 14px }
+.record, label { flex-wrap: wrap; gap: 8px; color: var(--ink); font-weight: 550; font-size: 13px }
+.record { margin-top: 10px; gap: 12px }
+.panel .primary { font-size: 13px; min-height: 35px }
+.status { color: var(--ink); font-weight: 600 }
+.status:empty { display: none }
+.plot { display: flex; flex-wrap: wrap; max-width: 380px; justify-content: space-between }
+.plot strong { color: var(--ink) }
+.plot svg, .plot small { width: 100%; font-size: 12px }
+.plot polyline { stroke: var(--blue); fill: none; stroke-linejoin: round; stroke-width: 2.5 }
+@container (max-width: 375px) {
+  .controls, .navigation { gap: 4px }
+  select { font-size: 12px; padding: 0 2px; max-width: 105px }
+  .card { padding: 12px }
+  .fare strong { font-size: 23px }
+  .fare .badge { font-size: 10px; padding: 3px 6px }
+}
+@container (max-width: 320px) {
+  .strip { grid-auto-columns: 100% }
+  .airport { min-width: 54px }
+  .airport strong { font-size: 18px }
+  .navigation { margin-left: 0 }
+}

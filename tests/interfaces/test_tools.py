@@ -30,6 +30,7 @@ class SearchToolTests(unittest.TestCase):
         tools = {item["name"]: item["inputSchema"] for item in listing["result"]["tools"]}
         self.assertEqual({key: item["required"] for key, item in tools.items()}, {
             "search_flights": list(ROUTE),
+            "show_flights": list(ROUTE),
             "search_dates": ["origin", "destination", "start_date", "end_date"],
             "search_explore": ["origin", "date"],
             "search_return_flights": ["selection_token"],

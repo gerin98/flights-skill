@@ -6,6 +6,7 @@
 
 | Goal | MCP tool | CLI |
 | --- | --- | --- |
+| [Compare flight cards](carousel.md) | `show_flights` | MCP Apps widget |
 | Find flights on specific dates | `search_flights` | `ORIGIN DESTINATION DATE` |
 | Compare departure dates | `search_dates` | `dates ORIGIN DESTINATION START END` |
 | Match a return to one outbound | `search_return_flights` | `returns TOKEN` |

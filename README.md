@@ -10,6 +10,12 @@ Compare Google Flights prices in **Codex**, **Claude Desktop** or your **termina
 
 [See this search as MCP arguments or a CLI command](docs/filters.md#new-york-to-paris)
 
+## Compare flight cards
+
+> Use `show_flights` to compare round trips from NYC to Paris, April 12–19, 2027, for two adults in economy. Include one checked bag and exclude basic economy.
+
+Use [the carousel](docs/carousel.md) in a local client that renders MCP Apps. Compare up to ten itineraries, expand connections and open the selected trip on Google Flights. Clients without a widget renderer get the same options as JSON.
+
 ## What you can filter
 
 | Filter | Options |

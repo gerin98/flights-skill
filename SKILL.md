@@ -6,6 +6,12 @@ Use the Flights MCP for Google Flights searches and fare comparisons. It default
 
 Install uv and run `uv sync --locked --managed-python` in the checkout. uv manages Python 3.15 and the project's virtual environment. Launch the MCP server with `/bin/sh /absolute/path/to/flights-skill/launch-mcp.sh`. Ensure uv is on the client's `PATH`, or set `UV_BIN` to the absolute uv executable path. See the [setup guide](docs/setup.md) for client configuration.
 
+## Display flight cards
+
+When a traveler asks to see a carousel, cards or a visual flight comparison, call `show_flights` directly with the same route and filters as `search_flights`. Skip a preliminary search. For round trips it compares confirmed pairs for the cheapest two selectable outbounds by default. Increase `top_n` up to 10 if the traveler wants broader coverage. The widget ranks up to ten results. Describe the trade-offs briefly and mention incomplete coverage when `partial` is true. If the host only returns text, use `itineraries` and each option's `booking_url` to summarize the results.
+
+Browsing saves no prices. For reminders call `track_prices` directly. The [carousel guide](docs/carousel.md) covers interactive controls and local client support.
+
 ## Search a route
 
 Call `search_flights` with `origin`, `destination` and `date`. Use three-letter airport codes or the supported metro codes `NYC` and `PAR`. Dates use `YYYY-MM-DD`. Supply `return_date` on or after departure for a round trip.

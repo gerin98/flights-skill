@@ -20,6 +20,8 @@ def _source_id(root):
         sources = sorted((root / "flights_skill").rglob("*.py"))
         if not sources:
             return None
+        sources.extend(sorted(path for path in (root / "flights_skill/ui").glob("*")
+                              if path.suffix in {".html", ".js", ".css"}))
         sources.extend(root / name for name in _RUNTIME_FILES if (root / name).is_file())
         digest = sha256()
         for path in sources:
