@@ -1,1 +1,1 @@
-"""Booking form, fare card and browser tests."""
+"""Tests for the offline itinerary request builder."""

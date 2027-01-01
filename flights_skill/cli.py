@@ -5,7 +5,7 @@ import json
 import logging
 import sys
 
-from .booking import get_booking_details
+from .version import NAME, VERSION
 from .search import search_dates, search_explore, search_flights, search_return_flights
 from .search.explore import EXPLORE_SCHEMA
 from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
@@ -31,10 +31,10 @@ def _arguments(command, argv, schema):
             "Other commands\n"
             f"  {_PROGRAM} dates ORIGIN DESTINATION START END\n"
             f"  {_PROGRAM} explore ORIGIN DATE\n"
-            f"  {_PROGRAM} returns TOKEN\n"
-            f"  {_PROGRAM} fares TOKEN"
+            f"  {_PROGRAM} returns TOKEN"
         ),
     )
+    parser.add_argument("--version", action="version", version=f"{NAME} {VERSION}")
     for name in schema["required"]:
         parser.add_argument(name, help=schema["properties"][name]["description"])
     for name, spec in schema["properties"].items():
@@ -43,6 +43,8 @@ def _arguments(command, argv, schema):
         settings = {"help": spec["description"]}
         if spec["type"] == "array":
             settings.update(action="extend", nargs="+")
+        elif spec["type"] == "boolean":
+            settings["action"] = "store_true"
         elif spec["type"] == "integer":
             settings["type"] = int
         elif "enum" in spec:
@@ -54,13 +56,10 @@ def _arguments(command, argv, schema):
 
 
 def _command(argv):
-    if argv and argv[0] in {"returns", "fares"}:
-        parser = JsonArgumentParser(prog=f"{_PROGRAM} {argv[0]}")
-        if argv[0] == "returns":
-            parser.add_argument("selection_token", help="An outbound's return_search_token")
-            return search_return_flights, vars(parser.parse_args(argv[1:]))
-        parser.add_argument("booking_token", help="A complete selection's booking_token")
-        return get_booking_details, vars(parser.parse_args(argv[1:]))
+    if argv and argv[0] == "returns":
+        parser = JsonArgumentParser(prog=f"{_PROGRAM} returns")
+        parser.add_argument("selection_token", help="An outbound's return_search_token")
+        return search_return_flights, vars(parser.parse_args(argv[1:]))
     if argv and argv[0] == "dates":
         return search_dates, _arguments("dates", argv[1:], DATES_SCHEMA)
     if argv and argv[0] == "explore":

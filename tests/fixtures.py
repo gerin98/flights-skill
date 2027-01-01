@@ -50,16 +50,3 @@ def response(best=None, remaining=None, selected=None):
         + json.dumps(payload)
         + ', sideChannel: {}});</script>'
     )
-
-
-def fare_html(name="Basic", price=830, seat="No seat selection", bag=None):
-    """A small representative fare card including its accessibility-only bag price."""
-    baggage = bag or (
-        '<span class="HeMQ4">First checked bag costs 150 US dollars</span>'
-        '<span aria-hidden="true">1st checked bag: $150</span>'
-    )
-    return f'''<div><div><h3 class="DllrY">{name}</h3></div>
-        <span class="hEkLUb">{seat}</span><span class="hEkLUb">No refunds</span>
-        <ul jsname="vNB5le"><li>1 free carry-on</li><li>{baggage}</li></ul>
-        <button aria-label="Continue to book with Delta, {name} for {price} US dollars">
-        Continue</button></div>'''

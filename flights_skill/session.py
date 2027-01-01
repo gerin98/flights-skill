@@ -10,7 +10,7 @@ from .google import AccessError, ResponseError
 
 
 # The CLI and stdio server dispatch one tool call at a time. All nested route,
-# date, retry and browser requests share the same limits during that call.
+# date and retry requests share the same limits during that call.
 _ACTIVE = ContextVar("active_session", default=None)
 CACHE_SECONDS = 120
 CACHE_SIZE = 64

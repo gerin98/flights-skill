@@ -2,9 +2,12 @@
 
 # pylint: disable=missing-function-docstring
 
-from base64 import urlsafe_b64encode
+from base64 import b64decode, urlsafe_b64encode
 import json
 import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from fast_flights.pb.flights_pb2 import Info  # pylint: disable=no-name-in-module
 
 from flights_skill.search import search_flights, search_return_flights
 from flights_skill.search.filters import filter_flights
@@ -89,6 +92,40 @@ class SearchFilterTests(unittest.TestCase):
         self.assertEqual(returns["search"], results["search"])
         self.assertIn("curr=CAD", returning["booking_url"])
 
+    @mock_search_pages
+    def test_rank_aa_pairs_with_bags_and_basic_economy_excluded_without_fare_lookup(self, fetch):
+        first = itinerary(price=310)
+        other_leg = leg()
+        other_leg[22] = ["AA", "245", None, "American"]
+        second = itinerary([other_leg], price=330)
+        inbound = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 2],
+                      arrival_date=[2026, 12, 3])
+        non_aa = list(inbound)
+        non_aa[22] = ["B6", "111", None, "JetBlue"]
+        fetch.side_effect = [
+            response(best=[second, first]),
+            response(selected=first[0], best=[itinerary([non_aa], 199), itinerary([inbound], 480)]),
+            response(selected=second[0], best=[itinerary([inbound], 360)]),
+        ]
+        result = search_flights(
+            "JFK", "SFO", "2026-12-01", return_date="2026-12-02", top_n=2, sort_by="price",
+            airlines=["AA"], carry_on_bags=1, checked_bags=1, exclude_basic_economy=True,
+        )
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual([p["price_amount"] for p in result["pairs"]], [360, 480])
+        best = result["pairs"][0]
+        self.assertEqual(best["outbound"]["segments"][0]["flight_number"], "245")
+        self.assertRegex(" ".join(result["notes"]).lower(), "seat[- ]selection")
+        self.assertIs(result["search"]["exclude_basic_economy"], True)
+        for token in (result["flights"][0]["return_search_token"], best["booking_token"]):
+            self.assertEqual(decode_selection(token)[0].metadata(), result["search"])
+        encoded = parse_qs(urlsplit(best["booking_url"]).query)["tfs"][0]
+        queries = [call.args[0].pb() for call in fetch.call_args_list]
+        for info in [*queries, Info.FromString(b64decode(encoded, validate=True))]:
+            self.assertTrue(info.exclude_basic_economy)
+            self.assertEqual((info.baggage.carry_on_bags, info.baggage.checked_bags), (1, 1))
+            self.assertEqual([list(journey.airlines) for journey in info.data], [["AA"], ["AA"]])
+
     def test_stop_and_hour_fields_distinguish_zero_from_omitted(self):
         for window, expected in (
             ("00:00-00:01", (0, 0)), ("08-10", (8, 9)), ("23:45-24:00", (23, 23)),
@@ -109,6 +146,20 @@ class SearchFilterTests(unittest.TestCase):
         self.assertNotIn("sort_by", restored.metadata())
         self.assertFalse(restored.query().pb().HasField("max_price"))
         self.assertFalse(restored.query().flight_data[0].HasField("max_stops"))
+        self.assertIs(restored.exclude_basic_economy, False)
+        self.assertEqual(restored, request(exclude_basic_economy=False))
+        self.assertNotIn("exclude_basic_economy", restored.metadata())
+        self.assertFalse(restored.query().pb().HasField("exclude_basic_economy"))
+        bags_only = request(carry_on_bags=1, checked_bags=1).query().pb()
+        self.assertFalse(bags_only.HasField("exclude_basic_economy"))
+
+    def test_excluding_basic_economy_requires_a_boolean_and_economy_cabin(self):
+        for value in (0, 1, "false", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                request(exclude_basic_economy=value)
+        for cabin in ("premium-economy", "business", "first"):
+            with self.subTest(cabin=cabin), self.assertRaises(ValueError):
+                request(cabin=cabin, exclude_basic_economy=True)
 
     def test_invalid_filters_are_rejected_before_search(self):
         for options in (

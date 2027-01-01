@@ -67,11 +67,32 @@ class RouteCommandTests(unittest.TestCase):
         self.assertEqual(run_cli(*argv), mcp_data)
 
     @mock_search_pages
+    def test_excluding_basic_economy_is_opt_in_for_routes_and_dates(self, fetch):
+        fetch.return_value = response(best=[itinerary()])
+        date = "2026-12-01"
+        for name, dates, argv in (
+            ("search_flights", {"date": date}, ["JFK", "SFO", date]),
+            ("search_dates", {"start_date": date, "end_date": date},
+             ["dates", "JFK", "SFO", date, date]),
+        ):
+            with self.subTest(name=name):
+                args = {"origin": "JFK", "destination": "SFO", **dates}
+                default = run_cli(*argv)
+                self.assertNotIn("exclude_basic_economy", default["search"])
+                self.assertEqual(default, run_tool(name, **args, exclude_basic_economy=False))
+                filtered = run_tool(name, **args, exclude_basic_economy=True)
+                self.assertIs(filtered["search"]["exclude_basic_economy"], True)
+                self.assertTrue(fetch.call_args.args[0].pb().exclude_basic_economy)
+                self.assertEqual(filtered, run_cli(*argv, "--exclude-basic-economy"))
+
+    @mock_search_pages
     def test_invalid_mcp_inputs_fail_before_fetching(self, fetch):
         for options in (
             {"adults": 0}, {"children": -1}, {"adults": True}, {"infants_in_seat": 0.5},
             {"adults": 9, "children": 1}, {"infants_on_lap": 2}, {"cabin": "12A"},
             {"return_date": "2026-11-30"}, {"carry_on_bags": 2}, {"checked_bags": 3},
+            {"exclude_basic_economy": "false"}, {"exclude_basic_economy": 1},
+            {"exclude_basic_economy": True, "cabin": "business"},
             {"limit": 100}, {"seat_selection": "12A"}, {"origin": None},
         ):
             with self.subTest(options=options):

@@ -38,7 +38,8 @@ def prepare_booking_request(booking_token: str) -> BookingRequest:
     """Model selected flights, passengers, cabin and bags in the captured fare form.
 
     The URL retains native search filters. Their form fields have not been verified,
-    so the offline body omits price, time, carrier, stop and duration limits.
+    so the offline body omits the basic economy exclusion and the price, time,
+    carrier, stop and duration limits.
     """
     request, selections = decode_booking_token(booking_token)
     query = selected_query(request, selections)

@@ -70,6 +70,10 @@ def _carriers(airlines, alliances):
 
 def validate_filters(request):
     """Normalize carrier lists and reject inconsistent filters before fetching."""
+    if not isinstance(request.exclude_basic_economy, bool):
+        raise ValueError("exclude_basic_economy must be a boolean")
+    if request.exclude_basic_economy and request.cabin != "economy":
+        raise ValueError("exclude_basic_economy requires the economy cabin")
     for name in ("airlines", "exclude_airlines", "alliances", "exclude_alliances"):
         setattr(request, name, _normalize_codes(name, getattr(request, name)))
     included = _carriers(request.airlines, request.alliances)

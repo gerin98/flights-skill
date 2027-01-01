@@ -1,4 +1,4 @@
-"""Verify the five MCP tools and their CLI equivalents against the same offline data."""
+"""Verify the MCP tools and their CLI equivalents against the same offline data."""
 
 # pylint: disable=missing-function-docstring
 
@@ -10,10 +10,12 @@ import unittest
 from unittest.mock import patch
 
 from flights_skill import server
-from flights_skill.currency import CURRENCIES, format_price, matches_currency
+from flights_skill.currency import format_price
 from flights_skill.google import ResponseError
 from flights_skill.search.selection import decode_booking_token
-from tests.fixtures import fare_html, itinerary, leg, mock_search_pages, response
+from flights_skill.session import LookupSession
+from flights_skill.version import VERSION
+from tests.fixtures import itinerary, leg, mock_search_pages, response
 from tests.interfaces.helpers import run_cli, run_tool, tool_request, tool_result
 
 
@@ -21,7 +23,7 @@ ROUTE = {"origin": "JFK", "destination": "SFO", "date": "2026-12-01"}
 
 
 class SearchToolTests(unittest.TestCase):
-    """Cover the public tool contracts from call dispatch through selection and fare lookup."""
+    """Cover the public tool contracts from call dispatch through itinerary selection."""
 
     def test_tools_advertise_their_own_required_fields_and_refresh(self):
         listing = server.handle_request({"id": 1, "method": "tools/list"})
@@ -31,13 +33,44 @@ class SearchToolTests(unittest.TestCase):
             "search_dates": ["origin", "destination", "start_date", "end_date"],
             "search_explore": ["origin", "date"],
             "search_return_flights": ["selection_token"],
-            "get_booking_details": ["booking_token"],
+            "get_version": [],
         })
+        self.assertEqual(tools.pop("get_version")["properties"], {})
         for schema in tools.values():
             self.assertFalse(schema["additionalProperties"])
             self.assertFalse(schema["properties"]["refresh"]["default"])
         self.assertNotIn("top_n", tools["search_dates"]["properties"])
         self.assertNotIn("return_date", tools["search_dates"]["properties"])
+
+    def test_version_is_available_without_arguments_or_a_google_session(self):
+        info = server.handle_request({"id": 1, "method": "initialize"})["result"]
+        self.assertEqual(info["protocolVersion"], "2024-11-05")
+        self.assertEqual(info["serverInfo"], {"name": "flights-skill", "version": VERSION})
+        request = tool_request("get_version")
+        del request["params"]["arguments"]
+        with patch.object(LookupSession, "run") as lookup:
+            reply = server.handle_request(request)
+            data = tool_result(reply)
+            self.assertEqual(data["version"], VERSION)
+            self.assertEqual(reply["result"]["_meta"]["server_version"], VERSION)
+            self.assertEqual(data, run_tool("get_version"))
+            self.assertIs(data["restart_required"], False)
+            lookup.assert_not_called()
+
+    def test_errors_include_the_same_build_without_changing_error_codes(self):
+        for request, code in (
+            ({"method": "missing", "id": 12}, -32601),
+            (tool_request("unknown_tool"), -32601),
+            ({"method": "tools/call", "id": 12}, -32602),
+            (tool_request("get_version", refresh=True), -32000),
+            (tool_request("search_return_flights", selection_token="invalid"), -32000),
+            (tool_request("get_booking_details", booking_token="invalid"), -32601),
+        ):
+            with self.subTest(request=request):
+                reply = server.handle_request(request)
+                self.assertEqual(reply["id"], 12)
+                self.assertEqual(reply["error"]["code"], code)
+                self.assertEqual(reply["error"]["data"]["server_version"], VERSION)
 
     @mock_search_pages
     def test_invalid_arguments_fail_before_fetch(self, fetch):
@@ -52,7 +85,6 @@ class SearchToolTests(unittest.TestCase):
             ("search_dates", ROUTE),
             ("search_explore", {"origin": "JFK"}),
             ("search_return_flights", {"selection_token": "ignore", "currency": "EUR"}),
-            ("get_booking_details", {"booking_token": None}),
         ]:
             with self.subTest(name=name, args=args):
                 self.assertIn("error", server.handle_request(tool_request(name, **args)))
@@ -68,14 +100,15 @@ class SearchToolTests(unittest.TestCase):
         output = StringIO()
         with patch.object(sys, "stdin", StringIO(stream)), redirect_stdout(output):
             server.serve()
-        data = [tool_result(json.loads(row)) for row in output.getvalue().splitlines()]
+        replies = [json.loads(row) for row in output.getvalue().splitlines()]
+        self.assertEqual({r["result"]["_meta"]["server_version"] for r in replies}, {VERSION})
+        data = [tool_result(reply) for reply in replies]
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual([d["flights"][0]["price_amount"] for d in data], [225, 225, 249, 249])
         self.assertEqual(["cache_age_seconds" in d for d in data], [False, True, False, True])
 
-    @patch("flights_skill.booking.details.fetch_booking_pages")
     @mock_search_pages
-    def test_airlines_before_limit_and_matching_return_through_to_cad_fare(self, fetch, pages):
+    def test_airlines_before_limit_and_matching_return_with_cad_link(self, fetch):
         other = leg()
         other[22] = ["B6", "144", None, "JetBlue"]
         aa = itinerary(price=990)
@@ -99,15 +132,9 @@ class SearchToolTests(unittest.TestCase):
         self.assertEqual(pair["price_amount"], 994)
         token = pair["booking_token"]
         self.assertEqual(decode_booking_token(token)[0].airlines, ["AA", "BA"])
-        pages.return_value = [fare_html() + fare_html(price="1,010").replace(
-            "US dollars", "Canadian dollars",
-        )]
-        details = run_tool("get_booking_details", booking_token=token)
-        self.assertEqual(details, run_cli("fares", token))
-        self.assertEqual(details["booking_url"], pair["booking_url"])
-        self.assertIn("curr=CAD", pages.call_args.args[0])
-        fare, = details["booking_options"]
-        self.assertEqual((fare["price"], fare["price_amount"]), ("CAD 1,010", 1010))
+        self.assertEqual(pair["price"], "CAD 994")
+        self.assertIn("curr=CAD", pair["booking_url"])
+        self.assertTrue(pair["booking_url"].startswith("https://www.google.com/travel/flights/"))
 
     @mock_search_pages
     def test_date_and_candidate_lookups_match_cli(self, fetch):
@@ -131,13 +158,7 @@ class SearchToolTests(unittest.TestCase):
         reply = server.handle_request(tool_request("search_flights", **ROUTE, currency="EUR"))
         self.assertIn("different currency", reply["error"]["message"])
 
-    def test_price_labels_and_invalid_amounts(self):
-        for currency in CURRENCIES:
-            self.assertTrue(matches_currency(currency, currency))
-        for label, currency in (("British pounds", "GBP"), ("Japanese yen", "JPY"),
-                                ("euro", "EUR"), ("Canadian dollars", "CAD")):
-            self.assertTrue(matches_currency(label, currency))
-            self.assertFalse(matches_currency(label, "USD"))
+    def test_invalid_price_amounts(self):
         for amount in (False, -1, float("nan"), float("inf"), "125"):
             with self.subTest(amount=amount), self.assertRaises(ResponseError):
                 format_price(amount, "CAD")

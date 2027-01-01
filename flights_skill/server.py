@@ -4,7 +4,7 @@ import json
 import logging
 import sys
 
-from .booking import get_booking_details
+from .version import NAME, VERSION, get_version
 from .search import search_dates, search_explore, search_flights, search_return_flights
 from .search.explore import EXPLORE_SCHEMA
 from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
@@ -13,11 +13,12 @@ from .session import CACHE_SECONDS, LookupSession
 _LOG = logging.getLogger(__name__)
 
 
-def _token_schema(name, description):
-    return {
-        "type": "object", "additionalProperties": False, "required": [name],
-        "properties": {name: {"type": "string", "description": description}},
-    }
+_RETURN_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["selection_token"],
+    "properties": {
+        "selection_token": {"type": "string", "description": "An outbound's return_search_token"},
+    },
+}
 
 
 def _tool(name, schema, description):
@@ -38,34 +39,37 @@ TOOLS = {tool["name"]: tool for tool in (
         "stops, local departure times, layovers, duration and total price. Defaults to one "
         "adult, one way, economy, USD. Returns up to ten flights. With return_date the prices "
         "are round-trip totals for all passengers. Set top_n to also find matching pairs or "
-        "pass a return_search_token to search_return_flights. Use a booking_token from a "
-        "one-way flight or complete pair for get_booking_details.",
+        "pass a return_search_token to search_return_flights. For economy seat selection, "
+        "set exclude_basic_economy=true. Seat fees remain unverified. "
+        "Compare deals with sort_by=price. Open booking_url for a complete itinerary.",
     ),
     _tool(
-        "search_return_flights",
-        _token_schema("selection_token", "An outbound's return_search_token"),
+        "search_return_flights", _RETURN_SCHEMA,
         "Get matching return flights for a selected outbound with the original filters. "
-        "Each price covers both directions for all passengers. Use a return's booking_token "
-        "with get_booking_details for fare options, or its booking_url to book manually.",
-    ),
-    _tool(
-        "get_booking_details",
-        _token_schema("booking_token", "A booking_token from a one-way flight or complete pair"),
-        "Read fare tiers, baggage charges and seat-selection terms in an isolated browser. "
-        "Missing fees are unknown. Exact seat prices may require the airline seat map. "
-        "Returns a link for manual booking. Never books or enters checkout.",
+        "Each price covers both directions for all passengers. Use booking_url to review "
+        "the full itinerary and fare terms on Google Flights.",
     ),
     _tool(
         "search_dates", DATES_SCHEMA,
         "Compare up to 14 consecutive departure dates, cheapest selectable fare per day first. "
         "Set trip_duration in nights for round trips. Check partial and failed_dates before "
-        "comparing. Continue with a return_search_token or booking_token from dates.",
+        "comparing. Use return_search_token for matching returns or booking_url for one-way trips.",
     ),
     _tool(
         "search_explore", EXPLORE_SCHEMA,
         "Explore destinations by region or compare up to five candidate airports on fixed "
         "dates. Use a destination's search_arguments with search_flights to confirm the fare.",
     ),
+    {
+        "name": "get_version",
+        "description": (
+            "Show the running Flights MCP version, source revision and whether local changes "
+            "require a restart. Works offline even when flight lookups are unavailable."
+        ),
+        "inputSchema": {
+            "type": "object", "properties": {}, "additionalProperties": False, "required": [],
+        },
+    },
 )}
 
 
@@ -82,18 +86,28 @@ def _call_tool(name, arguments, session):
     for key, value in arguments.items():
         if value is None:
             raise ValueError(f"{key} cannot be null")
+    if name == "get_version":
+        # This must stay available during a Google cooldown and never use cached file state.
+        return get_version()
     options = dict(arguments)
     refresh = options.pop("refresh", False)
     actions = {
         "search_flights": search_flights,
         "search_return_flights": search_return_flights,
-        "get_booking_details": get_booking_details,
         "search_dates": search_dates,
         "search_explore": search_explore,
     }
     if name in {"search_flights", "search_return_flights"}:
         options["limit"] = 10
     return session.run(name, options, lambda: actions[name](**options), refresh=refresh)
+
+
+def _error(msg_id, code, message):
+    """Preserve the error contract and attach the build that handled the request."""
+    return {
+        "jsonrpc": "2.0", "id": msg_id,
+        "error": {"code": code, "message": message, "data": {"server_version": VERSION}},
+    }
 
 
 # Each supported JSON-RPC method returns its own protocol response.
@@ -110,7 +124,7 @@ def handle_request(req, session=None):
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "flights-skill", "version": "1.0.0" }
+                "serverInfo": {"name": NAME, "version": VERSION},
             }
         }
 
@@ -124,38 +138,28 @@ def handle_request(req, session=None):
     if method == "tools/call":
         params = req.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
-            return {
-                "jsonrpc": "2.0", "id": msg_id,
-                "error": {"code": -32602, "message": "Expected params with a tool name"},
-            }
+            return _error(msg_id, -32602, "Expected params with a tool name")
         name = params["name"]
         if name not in TOOLS:
-            return {
-                "jsonrpc": "2.0", "id": msg_id,
-                "error": {"code": -32601, "message": "Method not found"},
-            }
+            return _error(msg_id, -32601, "Method not found")
         try:
             data = _call_tool(name, params.get("arguments", {}), session or LookupSession())
             return {
                 "jsonrpc": "2.0", "id": msg_id,
-                "result": {"content": [{"type": "text", "text": json.dumps(data, indent=2)}]},
+                "result": {
+                    "_meta": {"server_version": VERSION},
+                    "content": [{"type": "text", "text": json.dumps(data, indent=2)}],
+                },
             }
         # Convert upstream failures to JSON-RPC errors at the transport boundary.
         except Exception as error:  # pylint: disable=broad-exception-caught
             _LOG.error("%s failed: %s", name, error)
-            return {
-                "jsonrpc": "2.0", "id": msg_id,
-                "error": {"code": -32000, "message": str(error)},
-            }
+            return _error(msg_id, -32000, str(error))
 
     # Default for unknown methods (ping etc)
     # MCP requires ignoring notifications, but replying error to requests
     if msg_id is not None:
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "error": { "code": -32601, "message": "Method not found or not implemented" }
-        }
+        return _error(msg_id, -32601, "Method not found or not implemented")
     return None
 
 
@@ -185,9 +189,13 @@ def serve():
 
 def main():
     """Set up file logging only when starting the MCP process."""
-    logging.basicConfig(filename="mcp_server.log", level=logging.INFO)
+    logging.basicConfig(
+        filename="mcp_server.log", level=logging.INFO,
+        format=f"%(asctime)s {NAME} {VERSION} [%(process)d] %(levelname)s %(name)s %(message)s",
+    )
     # The HTTP client logs full search URLs and redirect parameters at INFO.
     logging.getLogger("primp").setLevel(logging.WARNING)
+    _LOG.info("MCP server started")
     serve()
 
 

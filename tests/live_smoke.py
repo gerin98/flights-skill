@@ -6,10 +6,13 @@ import json
 import logging
 import sys
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 from flights_skill.google import SEARCH_LOG
+from flights_skill.search.selection import decode_booking_token, selected_query
 from flights_skill.server import handle_request
 from flights_skill.session import LookupSession
+from flights_skill.version import NAME, VERSION
 
 
 @contextmanager
@@ -29,7 +32,7 @@ def _search_trace():
 
 
 class LiveFlightsTest(unittest.TestCase):
-    """Follow Google's current inventory through the three public tool calls."""
+    """Check a priced round trip and its Google Flights link without opening it."""
 
     def call_tool(self, session, name, **arguments):
         """Report which stage failed without printing tokens or entire responses."""
@@ -48,39 +51,47 @@ class LiveFlightsTest(unittest.TestCase):
 
     def choose(self, data, token):
         """Prefer priced nonstops without depending on one carrier or flight number."""
-        options = [item for item in data["flights"] if item.get(token) and item.get("price")]
+        options = [
+            item for item in data["flights"]
+            if item.get(token) and item.get("price") and item.get("price_amount") is not None
+        ]
         self.assertTrue(options, f"No priced itinerary with {token}")
-        return min(options, key=lambda item: item["stops"])
+        return min(options, key=lambda item: (item["stops"], item["price_amount"]))
 
     def test_round_trip_fares(self):
-        """Fail if search, matching returns, or detailed fares stop working."""
+        """Check that a selected outbound has a priced return and complete itinerary link."""
         session = LookupSession()
         date = datetime.now(UTC).date() + timedelta(days=56)
         returning = date + timedelta(days=7)
-        print(f"JFK to LAX, {date} to {returning}", flush=True)
+        print(f"{NAME} {VERSION} | JFK to LAX, {date} to {returning}", flush=True)
         search = self.call_tool(
             session, "search_flights", origin="JFK", destination="LAX",
-            date=date.isoformat(), return_date=returning.isoformat(),
+            date=date.isoformat(), return_date=returning.isoformat(), sort_by="price",
         )
         outbound = self.choose(search, "return_search_token")
         returns = self.call_tool(
             session, "search_return_flights", selection_token=outbound["return_search_token"],
         )
-        self.assertEqual(returns["selected_outbound"]["segments"], outbound["segments"])
+        self.assertTrue(returns["selected_outbound"]["segments"] == outbound["segments"],
+                        "Return search changed the selected outbound")
         inbound = self.choose(returns, "booking_token")
-        fares = self.call_tool(
-            session, "get_booking_details", booking_token=inbound["booking_token"],
-        )
-        # A normal string comparison failure would print both itinerary URLs.
+        request, journeys = decode_booking_token(inbound["booking_token"])
+        self.assertEqual(request.metadata(), search["search"])
+        for journey, flight in zip(journeys, (outbound, inbound), strict=True):
+            displayed = [{
+                "origin": s["origin"], "destination": s["destination"], "date": s["departure"][:10],
+                "airline": s["airline"], "flight_number": s["flight_number"],
+            } for s in flight["segments"]]
+            self.assertTrue(journey == displayed, "Itinerary changed the selected segments")
+        # Check the public link independently without echoing it on failure.
+        url = urlsplit(inbound.get("booking_url") or "")
+        params = parse_qs(url.query)
         self.assertTrue(
-            fares["booking_url"] == inbound["booking_url"],
-            "The fare lookup returned a different itinerary URL",
+            url.scheme == "https" and url.netloc == "www.google.com"
+            and url.path == "/travel/flights/search" and params.get("curr") == ["USD"]
+            and params.get("tfs") == [selected_query(request, journeys).to_str()],
+            "The return search supplied a missing or different itinerary URL",
         )
-        self.assertTrue(any(
-            fare["price"] and fare["book_with"] and fare["details_available"]
-            and fare["fare_type"] and (fare["baggage"] or fare["seat_selection"])
-            for fare in fares["booking_options"]
-        ), "No priced fare tier with published baggage or seat terms")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Carry selected flight identities between search, returns, and booking details."""
+"""Carry selected flight identities between searches, returns and itinerary links."""
 
 from base64 import b64decode, urlsafe_b64encode
 from datetime import date as Date

@@ -49,6 +49,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
     date: str
     return_date: str | None = None
     cabin: str = "economy"
+    exclude_basic_economy: bool = False
     adults: int = 1
     children: int = 0
     infants_in_seat: int = 0
@@ -117,6 +118,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             flights=flights,
             trip=self.trip_type,
             seat=self.cabin,
+            exclude_basic_economy=self.exclude_basic_economy,
             passengers=Passengers(**{name: getattr(self, name) for name in PASSENGER_FIELDS}),
             carry_on_bags=self.carry_on_bags,
             checked_bags=self.checked_bags,
@@ -154,8 +156,7 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             notes.append(
                 "Each return option is priced with selected_outbound as one round trip. "
                 "The price covers both directions for all requested passengers. "
-                "Use its booking_token with get_booking_details for fare-specific bag and "
-                "seat-selection information, or open booking_url to finish manually."
+                "Open booking_url to review the itinerary and fare terms on Google Flights."
             )
         elif self.return_date is not None:
             notes.append(
@@ -168,6 +169,11 @@ class SearchRequest:  # pylint: disable=too-many-instance-attributes
             notes.append(
                 "Baggage filters were requested, but the response does not verify bag allowances "
                 "or all bag fees. Confirm them with the airline before booking."
+            )
+        if self.exclude_basic_economy:
+            notes.append(
+                "We asked Google to exclude basic economy. Some routes may ignore this filter. "
+                "The quote does not confirm seat selection or its cost."
             )
         if self.cabin != "economy":
             notes.append(
@@ -190,6 +196,14 @@ def _list_filter(description, *, alliance=False):
 
 
 FILTER_PROPERTIES = {
+    "exclude_basic_economy": {
+        "type": "boolean", "default": False,
+        "description": (
+            "Set true for economy searches when the traveler wants seat selection. "
+            "Asks Google to exclude basic economy where supported. "
+            "Seat availability and fees remain unverified."
+        ),
+    },
     "airlines": _list_filter(
         "Allowed marketing airline IATA codes, e.g. AA and B6. "
         "Each segment must match an included airline or alliance."
