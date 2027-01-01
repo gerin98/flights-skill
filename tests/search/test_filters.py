@@ -220,6 +220,12 @@ class LocalFilterTests(unittest.TestCase):
         )), [])
         self.assertEqual(filter_flights([mix, *rejected], request(exclude_airlines=["AA"])), [])
 
+    def test_uncertain_carriers_are_distinct_from_known_exclusions(self):
+        filters = request(airlines=["AA"], max_price=300)
+        self.assertEqual(filter_quotes([flight(None, "AA")], filters), ([], 0, True))
+        rejected = [flight(None, "DL"), flight("DL", None), flight(None, price=301)]
+        self.assertEqual(filter_quotes(rejected, filters), ([], 0, False))
+
     def test_updated_alliance_members(self):
         carriers = [flight(code) for code in ("AA", "HA", "SK", "AZ", "OZ", "SU", "UA", "DL")]
         for alliance, expected in (
@@ -237,7 +243,7 @@ class LocalFilterTests(unittest.TestCase):
         ]
         filters = request(adults=2, max_stops=0, max_price=250, max_duration_minutes=350)
         self.assertEqual(filter_flights(flights, filters), [valid])
-        self.assertEqual(filter_quotes(flights, filters), ([valid], 1))
+        self.assertEqual(filter_quotes(flights, filters), ([valid], 1, False))
 
     def test_departure_windows_are_independent_and_half_open(self):
         times = ["00:00", "04:59", "05:00", "06:15", "09:44", "09:45", "23:59"]
@@ -274,7 +280,7 @@ class LocalFilterTests(unittest.TestCase):
         self.assertEqual(filter_flights([data], request(min_layover_minutes=61)), [])
         self.assertEqual(filter_flights([data], request(max_layover_minutes=149)), [])
         third["origin"] = "MDW"
-        self.assertEqual(filter_flights([data], request(max_layover_minutes=150)), [])
+        self.assertEqual(filter_quotes([data], request(max_layover_minutes=150)), ([], 0, True))
 
     def test_orders_are_stable_and_unknown_prices_sort_last(self):
         one = flight("UA", price=None, departure="12:00", duration=300)

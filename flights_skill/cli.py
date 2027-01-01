@@ -9,6 +9,7 @@ from .version import NAME, VERSION
 from .search import search_dates, search_explore, search_flights, search_return_flights
 from .search.explore import EXPLORE_SCHEMA
 from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
+from .tracking import HISTORY_SCHEMA, TRACK_SCHEMA, get_price_history, track_prices
 from .session import LookupSession
 
 
@@ -31,6 +32,8 @@ def _arguments(command, argv, schema):
             "Other commands\n"
             f"  {_PROGRAM} dates ORIGIN DESTINATION START END\n"
             f"  {_PROGRAM} explore ORIGIN DATE\n"
+            f"  {_PROGRAM} track ORIGIN DESTINATION DATE\n"
+            f"  {_PROGRAM} history ORIGIN DESTINATION DATE\n"
             f"  {_PROGRAM} returns TOKEN"
         ),
     )
@@ -56,6 +59,10 @@ def _arguments(command, argv, schema):
 
 
 def _command(argv):
+    if argv and argv[0] == "track":
+        return track_prices, _arguments("track", argv[1:], TRACK_SCHEMA)
+    if argv and argv[0] == "history":
+        return get_price_history, _arguments("history", argv[1:], HISTORY_SCHEMA)
     if argv and argv[0] == "returns":
         parser = JsonArgumentParser(prog=f"{_PROGRAM} returns")
         parser.add_argument("selection_token", help="An outbound's return_search_token")
@@ -71,7 +78,7 @@ def run(argv) -> int:
     """Print one JSON result and return the process exit status."""
     try:
         action, args = _command(argv)
-        output = LookupSession().run("cli", args, lambda: action(**args))
+        output = LookupSession().run("cli", args, lambda: action(**args), cacheable=False)
         print(json.dumps(output, indent=2))
         return 0
 

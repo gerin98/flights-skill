@@ -35,7 +35,8 @@ def _minutes(clock):
     return int(hour) * 60 + int(minutes or 0)
 
 
-def _window(value):
+def window_minutes(value):
+    """Normalize an airport-local departure window to start and end minutes."""
     if value is None:
         return None
     if not isinstance(value, str) or not re.fullmatch(WINDOW_PATTERN, value):
@@ -92,8 +93,8 @@ def validate_filters(request):
         raise ValueError("min_layover_minutes must not exceed max_layover_minutes")
     if request.return_departure_window is not None and not request.return_date:
         raise ValueError("return_departure_window requires return_date")
-    _window(request.departure_window)
-    _window(request.return_departure_window)
+    window_minutes(request.departure_window)
+    window_minutes(request.return_departure_window)
     if not isinstance(request.sort_by, str) or request.sort_by not in SORT_FIELDS:
         raise ValueError(f"sort_by must be one of {', '.join(SORT_FIELDS)}")
 
@@ -106,7 +107,9 @@ def journey_filters(request, *, returning=False):
         "min_layover_minutes": request.min_layover_minutes,
         "max_layover_minutes": request.max_layover_minutes,
     }
-    window = _window(request.return_departure_window if returning else request.departure_window)
+    window = window_minutes(
+        request.return_departure_window if returning else request.departure_window
+    )
     # The native hour range cannot represent a window spanning midnight.
     if window and window[0] < window[1]:
         start, end = window
@@ -130,13 +133,13 @@ def _layovers_match(flight, minimum, maximum):
         gaps = []
         for before, after in pairwise(segments):
             if before["destination"] != after["origin"]:
-                return False
+                return None
             gap = datetime.fromisoformat(after["departure"]) - datetime.fromisoformat(
                 before["arrival"]
             )
             gaps.append(gap.total_seconds() / 60)
         if sum(gaps) != elapsed:
-            return False
+            return None
     return all(gap >= (minimum or 0) and (maximum is None or gap <= maximum) for gap in gaps)
 
 
@@ -153,36 +156,45 @@ def _matches(flight, request, window, included, excluded):
         in_window = start <= clock < end if start < end else clock >= start or clock < end
         if not in_window:
             return False
+    eligible = _layovers_match(flight, request.min_layover_minutes, request.max_layover_minutes)
     if included or excluded:
         for segment in flight["segments"]:
             code = segment.get("airline")
-            if (
-                not isinstance(code, str) or not code or code in excluded
-                or (included and code not in included)
-            ):
+            if not isinstance(code, str) or not re.fullmatch("[A-Z0-9]{2,3}", code):
+                # A known exclusion still disqualifies the journey on another leg.
+                if eligible:
+                    eligible = None
+            elif code in excluded or (included and code not in included):
                 return False
-    return _layovers_match(flight, request.min_layover_minutes, request.max_layover_minutes)
+    return eligible
 
 
 def filter_quotes(flights, request, *, returning=False):
-    """Apply the ceiling after journey filters and count otherwise eligible missing fares."""
-    window = _window(request.return_departure_window if returning else request.departure_window)
+    """Return eligible quotes, missing fare count and whether eligibility was unclear."""
+    window = window_minutes(
+        request.return_departure_window if returning else request.departure_window
+    )
     included = _carriers(request.airlines, request.alliances)
     excluded = _carriers(request.exclude_airlines, request.exclude_alliances)
     matches = []
     unpriced = 0
+    unverified = False
     for flight in flights:
-        if not _matches(flight, request, window, included, excluded):
-            continue
         price = flight.get("price_amount")
+        if request.max_price is not None and price is not None and price > request.max_price:
+            continue
+        eligible = _matches(flight, request, window, included, excluded)
+        if not eligible:
+            unverified |= eligible is None
+            continue
         if price is None:
             unpriced += 1
-        if request.max_price is None or (price is not None and price <= request.max_price):
+        if request.max_price is None or price is not None:
             matches.append(flight)
     field = SORT_FIELDS[request.sort_by]
     if field:
         matches.sort(key=lambda flight: (flight.get(field) is None, flight.get(field)))
-    return matches, unpriced
+    return matches, unpriced, unverified
 
 
 def filter_flights(flights, request, *, returning=False):

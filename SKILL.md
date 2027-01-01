@@ -74,13 +74,19 @@ Both modes run a route search per airport. They support `adults`, `cabin`, `curr
 
 Use `airports` to describe which routes were compared. If `partial` is true, report `failed_candidates` and `partial_candidates`. Only rank within the list, even when coverage is complete. Avoid claiming the cheapest fare across an entire region.
 
+## Check for price drops
+
+Use `track_prices` when the traveler requests ongoing price tracking. It saves local history. Pass the same dates, travelers, currency and route filters on each run. Use one airport, a metro or a region as the destination. For round trips it compares confirmed pairs, checking up to two outbounds by default. Set `min_drop` in whole currency units and `max_price` as an optional alert ceiling. See the [reminder example](docs/reminders.md).
+
+Only send a price alert for a row of `checks` with `should_notify: true`. Include the route, dates, party total, currency, `reference_amount`, `drop_amount` and `booking_url`. A baseline or a repeated fare stays quiet. If `partial` is true, check each route separately. Avoid drawing conclusions about incomplete routes. For a past check, use `get_price_history` with the same trip criteria, omitting the alert thresholds. Never resend a historical drop as a new alert.
+
 ## Freshness and availability
 
 For reminders, check `partial` before reporting that no fares matched. A positive `unpriced_count` means some matching flights had no price. A budget hides these flights because their eligibility is unknown. Confirm round-trip prices with a matching return.
 
 When investigating a failed call, use `get_version` with no arguments to identify the connected server. Include its full `version` in the diagnosis. If `restart_required` is true, the local files have changed since startup. A fresh `python -m flights_skill --version` shows the build on disk. The log records the version that handled each failure.
 
-Identical MCP calls can return a cached result for two minutes. Check `cache_age_seconds` and use `refresh: true` to request a fresh quote. Partial results and errors are never cached. Each invocation allows up to 36 Google lookups, including retries. Narrow large searches if the request limit is reached. A Google access refusal pauses new lookups for a minute.
+Identical MCP searches can return a cached result for two minutes. Check `cache_age_seconds` and use `refresh: true` to request a fresh quote. Tracking always fetches fresh quotes. Partial results and errors are never cached. Each invocation allows up to 36 Google lookups, including retries. Narrow large searches if the request limit is reached. A Google access refusal pauses new lookups for a minute.
 
 ## Command line
 

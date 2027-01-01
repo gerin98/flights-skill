@@ -9,6 +9,7 @@
 | [`flights_skill/version.py`](../flights_skill/version.py) | Identify the running build and check local files for updates. |
 | [`flights_skill/cli.py`](../flights_skill/cli.py) and [`server.py`](../flights_skill/server.py) | Parse CLI arguments and handle MCP requests. Both call the same search functions. |
 | [`flights_skill/search/`](../flights_skill/search/) | Start with `trips.py` for date comparisons and round trips, `routes.py` for outbounds and returns, or `explore.py` for destinations. `transport.py` fetches pages and `results.py` parses them. |
+| [`flights_skill/tracking.py`](../flights_skill/tracking.py) and [`history.py`](../flights_skill/history.py) | Match comparable fares and record price checks and alert decisions in SQLite. |
 | [`flights_skill/booking/`](../flights_skill/booking/) | `request.py` builds a selected itinerary request offline for inspection. |
 | [`flights_skill/`](../flights_skill/) | `google.py` handles shared Google fields and diagnostics, `session.py` manages caching and request limits, and `currency.py` handles prices. |
 | [`tests/`](../tests/) | Search, booking and interface tests live in separate directories. `fixtures.py` builds the synthetic responses they share. |

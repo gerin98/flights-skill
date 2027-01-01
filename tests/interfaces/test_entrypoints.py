@@ -65,12 +65,12 @@ class EntryPointTests(unittest.TestCase):
         self.assertIn("usage: python -m flights_skill", help_text)
         self.assertIn("--airlines", help_text)
         self.assertNotIn("python -m flights_skill fares", help_text)
-        for command in ("dates", "explore", "returns"):
+        for command in ("dates", "explore", "returns", "track", "history"):
             self.assertIn(f"python -m flights_skill {command} ", help_text)
 
     def test_cli_errors_use_the_module_name(self):
         """Missing arguments point users to the correct invocation."""
-        for command in ("dates", "explore", "returns"):
+        for command in ("dates", "explore", "returns", "track", "history"):
             with self.subTest(command=command):
                 error = run_cli(command)["error"]
                 self.assertIn(f"Usage: python -m flights_skill {command} ", error)

@@ -15,6 +15,7 @@ from flights_skill.search.selection import (
     decode_selection, encode_selection, raw_selection, selected_query,
 )
 from tests.fixtures import itinerary, leg, mock_search_pages, response
+from tests.interfaces.helpers import run_tool
 
 
 class FlightSelectionTests(unittest.TestCase):
@@ -128,16 +129,43 @@ class FlightSelectionTests(unittest.TestCase):
         self.assertIn("booking_token", returns[0])
 
     @mock_search_pages
-    def test_wrong_airports_and_dates_cannot_displace_requested_flight(self, fetch):
+    def test_wrong_airports_and_dates_cannot_fill_the_mcp_display_limit(self, fetch):
         fetch.return_value = response(best=[
             itinerary([leg(origin="LGA")], price=100),
-            itinerary([leg(destination="OAK")], price=110),
+            *(itinerary([leg(destination="OAK")], price=110 + i) for i in range(8)),
             itinerary([leg(departure_date=[2026, 12, 2])], price=120),
         ], remaining=[itinerary(price=230)])
-        result = search_flights("JFK", "SFO", "2026-12-01", sort_by="price", limit=1)
+        result = run_tool("search_flights", origin="JFK", destination="SFO",
+                          date="2026-12-01", sort_by="price")
+        self.assertFalse(result["partial"])
         best, = result["flights"]
         self.assertEqual(best["price_amount"], 230)
         self.assertIn("booking_url", best)
+
+    @mock_search_pages
+    def test_metro_return_checks_local_date_and_origin_before_ranking(self, fetch):
+        def inbound(origin, day, price):
+            segment = leg(origin=origin, destination="EWR", departure_date=[2026, 12, day],
+                          arrival_date=[2026, 12, day + 1])
+            return itinerary([segment], price=price)
+
+        outbound = itinerary([leg(destination="CDG")], price=300)
+        fetch.side_effect = [
+            response(best=[outbound]),
+            response(selected=outbound[0], best=[
+                inbound("LHR", 10, 250), inbound("ORY", 9, 260), inbound("ORY", 10, 300),
+            ]),
+        ]
+        search = search_flights("NYC", "PAR", "2026-12-01", return_date="2026-12-10",
+                                sort_by="price", max_price=300)
+        result = search_return_flights(search["flights"][0]["return_search_token"], limit=1)
+        self.assertFalse(result["partial"])
+        valid, = result["flights"]
+        self.assertEqual(valid["price_amount"], 300)
+        _, (_, returning) = decode_selection(valid["booking_token"])
+        self.assertEqual(returning[0]["origin"], "ORY")
+        self.assertEqual(returning[0]["destination"], "EWR")
+        self.assertEqual(returning[0]["date"], "2026-12-10")
 
     @mock_search_pages
     def test_metro_members_match_even_without_selectable_identifiers(self, fetch):

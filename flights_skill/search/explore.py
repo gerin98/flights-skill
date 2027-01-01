@@ -50,13 +50,18 @@ def _airport(code):
     return code.upper()
 
 
+def region_airports(origin, region):
+    """Expand a region, skipping any airport included in the origin."""
+    excluded = METRO_AIRPORTS.get(origin, {origin})
+    airports = [code for code in REGIONS[region] if code not in excluded]
+    if not airports:
+        raise ValueError("Choose a region with an airport outside the origin")
+    return airports
+
+
 def _airports(origin, region, candidates):
     if candidates is None:
-        excluded = METRO_AIRPORTS.get(origin, {origin})
-        airports = [code for code in REGIONS[region] if code not in excluded]
-        if not airports:
-            raise ValueError("Choose a region with an airport outside the origin")
-        return airports
+        return region_airports(origin, region)
     if region != "ANYWHERE" or not isinstance(candidates, list) or not 1 <= len(candidates) <= 5:
         raise ValueError("Supply 1 to 5 candidate airports without a destination region")
     airports = [_airport(code) for code in candidates]

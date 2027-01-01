@@ -48,8 +48,11 @@ def _search_metro_airports(request):
 
 
 def _quotes(flights, request, *, returning=False, partial=False, limit=None):
-    matches, unpriced = filter_quotes(flights, request, returning=returning)
+    matches, unpriced, unverified = filter_quotes(flights, request, returning=returning)
     notes = request.notes(return_options=returning)
+    if unverified:
+        partial = True
+        notes.append("Some flights lacked the carrier or layover data needed to check filters.")
     if unpriced:
         notes.append("Google did not quote a price for every matching flight.")
     if any(f.get("selection_unavailable") for f in matches):

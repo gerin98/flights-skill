@@ -27,6 +27,12 @@ Compare Google Flights prices in **Codex**, **Claude Desktop** or your **termina
 
 Bag fees are estimates. Excluding basic economy depends on the route and doesn't guarantee free seat selection. Check fare terms on Google Flights before buying.
 
+## Track price drops
+
+Call [`track_prices`](docs/reminders.md) on each run of a reminder. The first complete quote sets a silent baseline. Later checks flag new lows for the same trip and filters. Set a minimum drop or budget to reduce alerts. For a region, each airport has its own history.
+
+Tracking is opt-in and saves prices locally. The caller handles scheduling and notification delivery.
+
 ## Quick start
 
 Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The setup command installs Python 3.15 and the project dependencies.

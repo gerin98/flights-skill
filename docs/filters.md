@@ -10,6 +10,8 @@
 | Compare departure dates | `search_dates` | `dates ORIGIN DESTINATION START END` |
 | Match a return to one outbound | `search_return_flights` | `returns TOKEN` |
 | Explore a region or shortlist | `search_explore` | `explore ORIGIN DATE` |
+| [Check for a price drop](reminders.md) | `track_prices` | `track ORIGIN DESTINATION DATE` |
+| Read saved quotes offline | `get_price_history` | `history ORIGIN DESTINATION DATE` |
 | Check the version | `get_version` (running server) | `--version` (local files) |
 
 The CLI uses `uv run --locked --managed-python python -m flights_skill` followed by the arguments above. Replace underscores in MCP options with hyphens for CLI flags, such as `max_price` → `--max-price`. Lists take space-separated values.
@@ -122,6 +124,6 @@ The `airports` field shows the scope of the comparison. A complete result covers
 
 ## Freshness and coverage
 
-The MCP caches up to 64 complete results for two minutes. A cache hit includes `cache_age_seconds`. Use `refresh: true` on any search tool to fetch new quotes. Each CLI run starts fresh.
+The MCP caches up to 64 complete search results for two minutes. A cache hit includes `cache_age_seconds`. Use `refresh: true` on any search tool to fetch new quotes. Each CLI run starts fresh. Price tracking always fetches live quotes and never caches notification decisions.
 
 Check `partial` before comparing results. For gaps, look at `failed_dates`, `failed_candidates` or `pairing.failed_outbounds`. The server spaces Google requests at least one second apart, allows up to 36 lookups per call including retries, and pauses for a minute after an access refusal. See [the agent instructions](../SKILL.md) for more about results and error handling.

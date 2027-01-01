@@ -51,6 +51,11 @@ def search_flights(
 ) -> dict:
     """Return filtered journeys and optionally expand specific round-trip pairs."""
     request = SearchRequest(origin=origin, destination=destination, date=date, **options)
+    return search_itineraries(request, top_n=top_n, limit=limit)
+
+
+def search_itineraries(request, *, top_n=None, limit=None):
+    """Run a validated route search and expand returns before any display limit."""
     if top_n is not None:
         validate_top_n(top_n, request.return_date)
     result = search_outbounds(request)

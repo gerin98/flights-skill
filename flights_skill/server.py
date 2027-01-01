@@ -8,6 +8,7 @@ from .version import NAME, VERSION, get_version
 from .search import search_dates, search_explore, search_flights, search_return_flights
 from .search.explore import EXPLORE_SCHEMA
 from .search.trips import DATES_SCHEMA, FLIGHTS_SCHEMA
+from .tracking import HISTORY_SCHEMA, TRACK_SCHEMA, get_price_history, track_prices
 from .session import CACHE_SECONDS, LookupSession
 
 _LOG = logging.getLogger(__name__)
@@ -62,6 +63,24 @@ TOOLS = {tool["name"]: tool for tool in (
         "Use a destination's search_arguments with search_flights to confirm the fare.",
     ),
     {
+        "name": "track_prices",
+        "description": (
+            "Check fresh quotes for a fixed trip or each airport in a region. Saves local "
+            "price history. First check establishes a silent baseline. Notify only for checks "
+            "with should_notify=true, a new low meeting min_drop and max_price. Round trips "
+            "use confirmed pairs. Never sends a message itself."
+        ),
+        "inputSchema": TRACK_SCHEMA,
+    },
+    {
+        "name": "get_price_history",
+        "description": (
+            "Read local price observations newest first for the same dates, travelers, "
+            "currency, filters and top_n. Offline. Historical drops are not new alerts."
+        ),
+        "inputSchema": HISTORY_SCHEMA,
+    },
+    {
         "name": "get_version",
         "description": (
             "Show the running Flights MCP version, source revision and whether local changes "
@@ -90,6 +109,10 @@ def _call_tool(name, arguments, session):
     if name == "get_version":
         # This must stay available during a Google cooldown and never use cached file state.
         return get_version()
+    if name == "get_price_history":
+        return get_price_history(**arguments)
+    if name == "track_prices":
+        return session.run(name, arguments, lambda: track_prices(**arguments), cacheable=False)
     options = dict(arguments)
     refresh = options.pop("refresh", False)
     actions = {

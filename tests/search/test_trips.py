@@ -6,6 +6,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import call, patch
 
+from flights_skill import server
 from flights_skill.google import AccessError, ResponseError
 from flights_skill.search import search_dates, search_flights
 from flights_skill.search.options import SEARCH_PROPERTIES
@@ -13,8 +14,9 @@ from flights_skill.search.selection import decode_booking_token
 from flights_skill.search.trips import (
     DATES_SCHEMA, MAX_SEARCH_DAYS, TOP_N_PROPERTY, pair_round_trip, validate_top_n,
 )
-from flights_skill.session import RequestLimitError
+from flights_skill.session import LookupSession, RequestLimitError
 from tests.fixtures import itinerary, leg, mock_search_pages, response
+from tests.interfaces.helpers import tool_request, tool_result
 
 
 def flight(amount, token, *, stage="booking"):
@@ -251,6 +253,56 @@ class ReturnPairTests(unittest.TestCase):
 @mock_search_pages
 class TripIntegrationTests(unittest.TestCase):
     """Drive real parsing, filtering and selection tokens with synthetic Google pages."""
+
+    def test_budget_does_not_cache_unknown_prices_as_an_empty_date(self, fetch):
+        fetch.side_effect = [
+            response(best=[itinerary(price=501), itinerary(price=None)]),
+            response(best=[itinerary(price=500)]),
+        ]
+        session = LookupSession()
+        request = tool_request("search_dates", origin="JFK", destination="SFO", max_price=500,
+                               start_date="2026-12-01", end_date="2026-12-01")
+        unknown = tool_result(server.handle_request(request, session))
+        self.assertTrue(unknown["partial"])
+        self.assertEqual(unknown["unavailable_dates"], ["2026-12-01"])
+        self.assertEqual(unknown["empty_dates"], [])
+        recovered = tool_result(server.handle_request(request, session))
+        self.assertFalse(recovered["partial"])
+        self.assertEqual(recovered["dates"][0]["price_amount"], 500)
+        cached = tool_result(server.handle_request(request, session))
+        self.assertIn("cache_age_seconds", cached)
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_pairing_rechecks_minimum_connection_when_total_duration_is_unchanged(self, fetch):
+        # The first segment arrives one minute later on confirmation. Flight IDs and
+        # total elapsed time are unchanged, but the connection shrinks from 60 to 59.
+        def outbound(delay):
+            segments = [
+                leg(destination="ORD", departure_time=[8], arrival_date=[2026, 12, 1],
+                    arrival_time=[9, 30 + delay], duration=150 + delay),
+                leg(origin="ORD", departure_time=[10, 30], arrival_date=[2026, 12, 1],
+                    arrival_time=[13, 10], duration=280),
+            ]
+            return itinerary(segments, duration=490)
+
+        returning = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 10],
+                        arrival_date=[2026, 12, 11])
+        for delay in (0, 1):
+            with self.subTest(delay=delay):
+                fetch.side_effect = [
+                    response(best=[outbound(0)]),
+                    response(selected=outbound(delay)[0], best=[itinerary([returning])]),
+                ]
+                result = search_flights("JFK", "SFO", "2026-12-01", return_date="2026-12-10",
+                                        min_layover_minutes=60, top_n=1)
+                self.assertEqual(result["pairing"]["outbounds_checked"], 1)
+                if delay:
+                    self.assertTrue(result["partial"])
+                    self.assertEqual(len(result["pairing"]["failed_outbounds"]), 1)
+                    self.assertEqual(result["pairs"], [])
+                else:
+                    self.assertFalse(result["partial"])
+                    self.assertEqual(len(result["pairs"]), 1)
 
     def test_budget_distinguishes_unpriced_dates_from_no_matches(self, fetch):
         next_day = [2026, 12, 2]

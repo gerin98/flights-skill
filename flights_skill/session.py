@@ -49,14 +49,14 @@ class LookupSession:
             time.sleep(delay)
         self._next_request = time.monotonic() + MIN_INTERVAL
 
-    def run(self, name, arguments, lookup, *, refresh=False):
+    def run(self, name, arguments, lookup, *, refresh=False, cacheable=True):
         """Cache only complete successes and label any repeated quote with its age."""
         if not isinstance(refresh, bool):
             raise ValueError("refresh must be a boolean")
         key = (name, json.dumps(arguments, sort_keys=True, separators=(",", ":")))
         now = time.monotonic()
         previous = self._cache.get(key)
-        if previous and not refresh:
+        if cacheable and previous and not refresh:
             saved, data = previous
             if now - saved < CACHE_SECONDS:
                 self._cache.move_to_end(key)
@@ -74,7 +74,7 @@ class LookupSession:
             raise
         finally:
             _ACTIVE.reset(token)
-        if not result.get("partial"):
+        if cacheable and not result.get("partial"):
             self._cache[key] = (now, deepcopy(result))
             if len(self._cache) > CACHE_SIZE:
                 self._cache.popitem(last=False)

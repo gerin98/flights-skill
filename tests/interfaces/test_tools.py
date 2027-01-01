@@ -33,9 +33,13 @@ class SearchToolTests(unittest.TestCase):
             "search_dates": ["origin", "destination", "start_date", "end_date"],
             "search_explore": ["origin", "date"],
             "search_return_flights": ["selection_token"],
+            "track_prices": list(ROUTE),
+            "get_price_history": list(ROUTE),
             "get_version": [],
         })
         self.assertEqual(tools.pop("get_version")["properties"], {})
+        for name in ("track_prices", "get_price_history"):
+            self.assertNotIn("refresh", tools.pop(name)["properties"])
         for schema in tools.values():
             self.assertFalse(schema["additionalProperties"])
             self.assertFalse(schema["properties"]["refresh"]["default"])
