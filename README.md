@@ -12,7 +12,11 @@ Compare Google Flights prices in **Codex**, **Claude Desktop** or your **termina
 
 ## Compare flight cards
 
-> Use `show_flights` to compare round trips from NYC to Paris, April 12–19, 2027, for two adults in economy. Include one checked bag and exclude basic economy.
+> Use `show_flights` to compare round trips from Seattle to Los Angeles, June 8–15, 2027. Check the five cheapest outbound options for matching returns.
+
+![Seattle to Los Angeles flight cards showing the lowest fare, best value and fastest round trip](docs/images/flight-carousel.png)
+
+*Sample fares and schedules for one traveler in economy.*
 
 Use [the carousel](docs/carousel.md) in a local client that renders MCP Apps. Compare up to ten itineraries, expand connections and open the selected trip on Google Flights. Clients without a widget renderer get the same options as JSON.
 

@@ -2,19 +2,21 @@
 
 `show_flights` runs a single route search and displays up to ten selectable itineraries in a local client that renders [MCP Apps](https://developers.openai.com/plugins/build/chatgpt-ui). Try asking the following question in a chat with Flights enabled.
 
-> Show me flight cards for a round trip from New York to Paris for two adults, April 12–19, 2027. Include a checked bag and exclude basic economy. Use all airlines and show the total in USD.
+> Show me flight cards for a round trip from Seattle to Los Angeles, June 8–15, 2027. Check the five cheapest outbound options for matching returns.
+
+![Flight carousel comparing Alaska Airlines, Delta and United round trips from Seattle to Los Angeles](images/flight-carousel.png)
+
+*Sample fares and schedules for one traveler in economy.*
 
 Or call `show_flights` directly.
 
 ```json
 {
-  "origin": "NYC",
-  "destination": "PAR",
-  "date": "2027-04-12",
-  "return_date": "2027-04-19",
-  "adults": 2,
-  "checked_bags": 1,
-  "exclude_basic_economy": true,
+  "origin": "SEA",
+  "destination": "LAX",
+  "date": "2027-06-08",
+  "return_date": "2027-06-15",
+  "top_n": 5,
   "currency": "USD"
 }
 ```
