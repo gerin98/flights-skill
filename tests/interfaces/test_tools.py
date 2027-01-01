@@ -149,6 +149,35 @@ class SearchToolTests(unittest.TestCase):
         self.assertEqual(discover["destinations"][0]["search_arguments"]["destination"], "SFO")
 
     @mock_search_pages
+    def test_region_uses_the_same_airport_searches_in_mcp_and_cli(self, fetch):
+        amounts = {"LHR": 510, "CDG": 410, "MAD": 399, "FCO": None, "AMS": 350}
+
+        def route(query, _client):
+            destination = query.flight_data[0].to_airport.airport
+            segment = leg(destination=destination)
+            recommended = [itinerary([segment], price=395)] * 10 if destination == "AMS" else []
+            return response(best=recommended,
+                            remaining=[itinerary([segment], price=amounts[destination])])
+
+        fetch.side_effect = route
+        search = tool_request("search_explore", origin="JFK", date="2026-12-01",
+                              destination="EUROPE", max_price=400, limit=1)
+        session = LookupSession()
+        result = tool_result(server.handle_request(search, session))
+        self.assertEqual(result["airports"], list(amounts))
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["partial_candidates"], ["FCO"])
+        self.assertEqual(result["failed_candidates"], [])
+        best, = result["destinations"]
+        self.assertEqual((best["destination"], best["price_amount"]), ("AMS", 350))
+        self.assertEqual(result, tool_result(server.handle_request(search, session)))
+        self.assertEqual(fetch.call_count, 2 * len(amounts))  # Partial results were not cached.
+        self.assertEqual(result, run_cli("explore", "JFK", "2026-12-01", "--destination",
+                                        "europe", "--max-price", "400", "--limit", "1"))
+        follow_up = run_tool("search_flights", **best["search_arguments"])
+        self.assertEqual(follow_up["flights"][0]["price_amount"], best["price_amount"])
+
+    @mock_search_pages
     def test_report_currency_conflicts_in_flight_data(self, fetch):
         flight = itinerary()
         flight[1].append("GgUaA0NBRA==")  # ItinerarySummary.price.currency is CAD.

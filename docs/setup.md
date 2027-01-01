@@ -54,7 +54,7 @@ uv run --locked --managed-python python -m flights_skill JFK LAX 2027-05-01 \
 
 Basic economy stays included by default. Google may ignore the exclusion on some routes. Bag counts request estimated fees. Search results alone cannot confirm every bag fee or whether you can choose a seat for free.
 
-Compare departure dates for an eight-night trip, then explore Europe or compare specific airports.
+Compare departure dates for an eight-night trip, then search the [Europe airport list](filters.md#explore-destinations) or compare specific airports.
 
 ```sh
 uv run --locked --managed-python python -m flights_skill dates JFK CDG 2027-04-19 2027-04-21 \
@@ -68,6 +68,8 @@ Use `--help` with any command to see its options. To select a return yourself, r
 ```sh
 uv run --locked --managed-python python -m flights_skill returns 'RETURN_SEARCH_TOKEN'
 ```
+
+The CLI prints JSON to standard output. It exits with status 1 on invalid search arguments or a failed lookup. Successful searches, including partial results, exit with status 0. Check `partial` before using an empty result to suppress a travel reminder.
 
 See the [filter reference](filters.md) for the New York to Paris example, including the equivalent MCP arguments.
 

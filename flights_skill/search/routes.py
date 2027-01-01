@@ -5,9 +5,9 @@ from itertools import product
 
 from ..google import ResponseError
 from ..session import RequestLimitError
-from .filters import filter_flights
+from .filters import filter_flights, filter_quotes
 from .options import METRO_AIRPORTS, SearchRequest
-from .results import result_with_selection
+from .results import route_results
 from .selection import decode_selection, flight_url, selected_query
 from .transport import fetch_page
 
@@ -19,8 +19,7 @@ def _search_route(request):
     current_price = price_node.text(strip=True).lower() if price_node else None
     if current_price not in {"low", "typical", "high"}:
         current_price = None
-    flights = [result_with_selection(flight, raw, request) for flight, raw in results]
-    return filter_flights(flights, request), current_price
+    return list(route_results(results, request)), current_price
 
 
 def _search_metro_airports(request):
@@ -45,17 +44,28 @@ def _search_metro_airports(request):
             failures += 1
     if not successes:
         raise ResponseError("Google Flights returned errors for the metro airports.")
-    # There is no cross-airport Google recommendation order.
-    order = request if request.sort_by != "recommended" else replace(request, sort_by="price")
-    return filter_flights(flights, order), bool(failures)
+    return flights, bool(failures)
+
+
+def _quotes(flights, request, *, returning=False, partial=False, limit=None):
+    matches, unpriced = filter_quotes(flights, request, returning=returning)
+    notes = request.notes(return_options=returning)
+    if unpriced:
+        notes.append("Google did not quote a price for every matching flight.")
+    if any(f.get("selection_unavailable") for f in matches):
+        partial = True
+        notes.append("Some matching flights lacked the details needed to select an itinerary.")
+    return {
+        "flights": matches[:limit], "notes": notes, "unpriced_count": unpriced,
+        "partial": partial or bool(unpriced),
+    }
 
 
 def search_outbounds(request: SearchRequest) -> dict:
     """Return all matching outbound options before pairing or display limits."""
-    notes = request.notes()
-    partial = False
     try:
         flights, current_price = _search_route(request)
+        quotes = _quotes(flights, request)
     except RequestLimitError:
         raise
     except ResponseError:
@@ -63,6 +73,10 @@ def search_outbounds(request: SearchRequest) -> dict:
             raise
         flights, partial = _search_metro_airports(request)
         current_price = None
+        # There is no cross-airport Google recommendation order.
+        order = request if request.sort_by != "recommended" else replace(request, sort_by="price")
+        quotes = _quotes(flights, order, partial=partial)
+        notes = quotes["notes"]
         notes.append("Google returned fares from individual airport pairs for this metro search.")
         if partial:
             notes.append("Google did not return flight data for every airport pair.")
@@ -73,7 +87,7 @@ def search_outbounds(request: SearchRequest) -> dict:
         "search_url": flight_url(request.query()),
         "price_scope": f"{request.trip_type}_all_passengers",
         "result_scope": "outbound_options" if request.return_date else "one_way_itineraries",
-        "notes": notes, "flights": flights, "partial": partial,
+        **quotes,
     }
 
 
@@ -84,14 +98,14 @@ def search_return_flights(selection_token: str, *, limit: int | None = None) -> 
         raise ValueError("Use a return_search_token from a round-trip outbound result")
     query = selected_query(request, selections)
     _, selected_outbound, results = fetch_page(query, selections[0])
-    flights = [
-        result_with_selection(flight, raw, request, selections)
-        for flight, raw in results
-    ]
+    # The confirmed outbound has no standalone price. The return quotes below
+    # are the totals to compare to the budget.
+    if not filter_flights([selected_outbound], replace(request, max_price=None)):
+        raise ResponseError("The confirmed outbound no longer matches the filters. Search again.")
+    flights = route_results(results, request, selections)
     return {
         "currency": request.currency, "search": request.metadata(), "search_url": flight_url(query),
         "price_scope": "round-trip_all_passengers", "result_scope": "return_options",
         "selected_outbound": selected_outbound,
-        "flights": filter_flights(flights, request, returning=True)[:limit],
-        "notes": request.notes(return_options=True),
+        **_quotes(flights, request, returning=True, limit=limit),
     }

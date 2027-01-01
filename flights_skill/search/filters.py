@@ -147,9 +147,6 @@ def _matches(flight, request, window, included, excluded):
         flight["duration_minutes"] > request.max_duration_minutes
     ):
         return False
-    price = flight.get("price_amount")
-    if request.max_price is not None and (price is None or price > request.max_price):
-        return False
     if window:
         start, end = window
         clock = _minutes(flight["departure"][11:16])
@@ -167,15 +164,27 @@ def _matches(flight, request, window, included, excluded):
     return _layovers_match(flight, request.min_layover_minutes, request.max_layover_minutes)
 
 
-def filter_flights(flights, request, *, returning=False):
-    """Apply the same rules before truncating outbound and return results."""
+def filter_quotes(flights, request, *, returning=False):
+    """Apply the ceiling after journey filters and count otherwise eligible missing fares."""
     window = _window(request.return_departure_window if returning else request.departure_window)
     included = _carriers(request.airlines, request.alliances)
     excluded = _carriers(request.exclude_airlines, request.exclude_alliances)
-    matches = [
-        flight for flight in flights if _matches(flight, request, window, included, excluded)
-    ]
+    matches = []
+    unpriced = 0
+    for flight in flights:
+        if not _matches(flight, request, window, included, excluded):
+            continue
+        price = flight.get("price_amount")
+        if price is None:
+            unpriced += 1
+        if request.max_price is None or (price is not None and price <= request.max_price):
+            matches.append(flight)
     field = SORT_FIELDS[request.sort_by]
     if field:
         matches.sort(key=lambda flight: (flight.get(field) is None, flight.get(field)))
-    return matches
+    return matches, unpriced
+
+
+def filter_flights(flights, request, *, returning=False):
+    """Return only the flights satisfying the requested filters, in display order."""
+    return filter_quotes(flights, request, returning=returning)[0]

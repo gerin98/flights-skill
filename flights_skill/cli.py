@@ -67,22 +67,24 @@ def _command(argv):
     return search_flights, _arguments("", argv, FLIGHTS_SCHEMA)
 
 
-def run(argv):
-    """Parse search arguments and return results or errors as JSON."""
+def run(argv) -> int:
+    """Print one JSON result and return the process exit status."""
     try:
         action, args = _command(argv)
         output = LookupSession().run("cli", args, lambda: action(**args))
         print(json.dumps(output, indent=2))
+        return 0
 
     # Preserve machine-readable output for any upstream error at the CLI boundary.
     except Exception as e:  # pylint: disable=broad-exception-caught
         print(json.dumps({"error": str(e)}))
+        return 1
 
 
 def main():
     """Keep diagnostic warnings on stderr and JSON results on stdout."""
     logging.basicConfig(level=logging.WARNING)
-    run(sys.argv[1:])
+    sys.exit(run(sys.argv[1:]))
 
 
 if __name__ == "__main__":

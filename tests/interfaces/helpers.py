@@ -11,8 +11,11 @@ def run_cli(*args):
     """Run a CLI command and read the single JSON object it prints."""
     output = StringIO()
     with redirect_stdout(output):
-        cli.run(list(args))
-    return json.loads(output.getvalue())
+        status = cli.run(list(args))
+    result = json.loads(output.getvalue())
+    if status != (1 if "error" in result else 0):
+        raise AssertionError(f"Unexpected exit status {status} for CLI result")
+    return result
 
 
 def tool_request(name, *, request_id=12, **args):

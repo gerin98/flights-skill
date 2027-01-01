@@ -3,12 +3,14 @@
 from datetime import datetime
 import json
 import logging
+import re
 
 from fast_flights.model import Flights, SimpleDatetime
 from fast_flights.parser import parse_js
 
 from ..currency import check_quote_currency, format_price
 from ..google import SEARCH_LOG, ResponseError, callback_data, payload_shape
+from .options import METRO_AIRPORTS
 from .selection import encode_selection, flight_url, raw_selection, selected_query
 
 
@@ -122,16 +124,29 @@ def _add_selection(result, raw, request, selected=None):
     )
 
 
-def result_with_selection(flight, raw, request, selected=None):
-    """Add the quote and a continuation token where all identifiers are available."""
-    result = _serialize_result(flight, raw)
-    result["price"] = format_price(flight.price, request.currency)
-    result["price_amount"] = flight.price
-    try:
-        _add_selection(result, raw, request, selected)
-    except ValueError:
-        result["selection_unavailable"] = True
-    return result
+def route_results(results, request, selected=None):
+    """Exclude alternate routes and dates even when flight identifiers are missing."""
+    origin, destination, date = request.origin, request.destination, request.date
+    if selected:
+        origin, destination, date = destination, origin, request.return_date
+    origins = METRO_AIRPORTS.get(origin, {origin})
+    destinations = METRO_AIRPORTS.get(destination, {destination})
+    for flight, raw in results:
+        result = _serialize_result(flight, raw)
+        segments = result["segments"]
+        start, end = segments[0]["origin"], segments[-1]["destination"]
+        if not all(isinstance(code, str) and re.fullmatch("[A-Z]{3}", code)
+                   for code in (start, end)):
+            raise ResponseError("Google Flights returned an invalid airport code")
+        if start not in origins or end not in destinations or result["departure"][:10] != date:
+            continue
+        result["price"] = format_price(flight.price, request.currency)
+        result["price_amount"] = flight.price
+        try:
+            _add_selection(result, raw, request, selected)
+        except ValueError:
+            result["selection_unavailable"] = True
+        yield result
 
 
 def _selected_outbound(payload, expected_selection):

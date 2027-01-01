@@ -5,7 +5,7 @@
 import unittest
 
 from flights_skill import server
-from tests.fixtures import itinerary, mock_search_pages, response
+from tests.fixtures import itinerary, leg, mock_search_pages, response
 from tests.interfaces.helpers import run_cli, run_tool, tool_request, tool_result
 
 
@@ -34,7 +34,8 @@ class RouteCommandTests(unittest.TestCase):
 
     @mock_search_pages
     def test_round_trip_options_reach_mcp_and_cli_without_multiplying_prices(self, fetch):
-        fetch.return_value = response(best=[itinerary(price=1980)])
+        outbound = leg(destination="CDG", departure_date=[2027, 5, 1], arrival_date=[2027, 5, 2])
+        fetch.return_value = response(best=[itinerary([outbound], price=1980)])
         options = {
             "origin": "jfk", "destination": "cdg", "date": "2027-05-01",
             "return_date": "2027-05-10", "cabin": "business", "adults": 2, "children": 1,

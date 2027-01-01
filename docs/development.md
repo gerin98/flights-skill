@@ -65,4 +65,4 @@ For a release, bump `__version__` in `flights_skill/__init__.py` and `version` i
 
 - Original MCP wrapper [Anmoldureha/flights-skill](https://github.com/Anmoldureha/flights-skill).
 - Flight search library [AWeirdDev/flights](https://github.com/AWeirdDev/flights).
-- Explore format and [recorded response](https://github.com/punitarani/fli/blob/main/tests/search/fixtures/explore_lon_southern_europe.bin) used for reference from [punitarani/fli](https://github.com/punitarani/fli).
+- Metro location identifiers in the offline booking request use [punitarani/fli](https://github.com/punitarani/fli) as a reference.

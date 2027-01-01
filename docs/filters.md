@@ -67,6 +67,8 @@ The results show the lowest selectable quote found for each departure date, chea
 | `sort_by` | Use `recommended` (default), `price`, `duration`, `departure` or `arrival`. Sorting happens before the MCP limit of 10 flights. Date comparisons and round-trip pairs always rank by price. |
 | `top_n` | With `search_flights` and a `return_date`, check matching returns for 1–10 of the cheapest selectable outbounds. The MCP shows up to 10 complete pairs in `pairs`. |
 
+Route searches apply `max_price` locally to Google's returned quotes. The budget stays in the search links and selection tokens. If every matching quote exceeds the budget, a complete search returns an empty list. If Google omits any matching fares, `unpriced_count` reports how many and `partial` is true. A budget excludes those unpriced options from the list.
+
 | Airlines and timing | How it works |
 | --- | --- |
 | `airlines`, `exclude_airlines` | Include or exclude up to 50 two-character airline codes per list. Use `["AA", "DL"]` for American or Delta. |
@@ -98,10 +100,25 @@ Use `search_explore` with an `origin` and `date`. Choose one of two ways to sear
 
 | Option | What to supply |
 | --- | --- |
-| `destination` | A region. Choose `ANYWHERE` (default), `AFRICA`, `ASIA`, `EUROPE`, `NORTH_AMERICA`, `OCEANIA`, `SOUTH_AMERICA` or `SOUTHERN_EUROPE`. Regional round trips require 1–23 nights. |
+| `destination` | Choose a regional airport list below. The default is `ANYWHERE`. |
 | `candidates` | A list of 1–5 distinct airport codes, such as `["CDG", "LHR", "MAD"]`. Omit the region when comparing specific airports. |
 
-Both modes support `return_date`, `adults`, `cabin`, `currency`, `max_price`, `max_stops` and `max_duration_minutes`. Set `limit` to show 1–50 destinations, cheapest first (default 10). Regional prices are estimates. Pass a result's `search_arguments` to `search_flights` to check flights and apply more filters.
+The tool runs a regular route search for each airport. Regional lists skip the origin and any airports in the origin metro. For instance, a search from `PAR` to `EUROPE` skips `CDG`.
+
+| Region | Airports |
+| --- | --- |
+| `ANYWHERE` | JFK, LHR, HND, GRU, SYD |
+| `AFRICA` | CAI, CMN, NBO, JNB, ACC |
+| `ASIA` | HND, SIN, BKK, DEL, ICN |
+| `EUROPE` | LHR, CDG, MAD, FCO, AMS |
+| `NORTH_AMERICA` | JFK, LAX, YYZ, MEX, MIA |
+| `OCEANIA` | SYD, MEL, AKL, BNE, NAN |
+| `SOUTH_AMERICA` | GRU, BOG, LIM, SCL, EZE |
+| `SOUTHERN_EUROPE` | LIS, MAD, BCN, FCO, ATH |
+
+Both modes support `return_date` on or after departure, `adults`, `cabin`, `currency`, `max_price`, `max_stops` and `max_duration_minutes`. The tool ranks the cheapest selectable fare per airport before applying `limit` (1–50, default 10). You can get up to one result per airport. Use a result's `search_arguments` with `search_flights` to check the itinerary and match a return.
+
+The `airports` field shows the scope of the comparison. A complete result covers that list only. Check `failed_candidates` for failed or skipped lookups and `partial_candidates` for airports with incomplete fares or itinerary details. Either condition sets `partial` to true. Access blocks stop the search.
 
 ## Freshness and coverage
 

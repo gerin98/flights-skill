@@ -75,6 +75,27 @@ class EntryPointTests(unittest.TestCase):
                 error = run_cli(command)["error"]
                 self.assertIn(f"Usage: python -m flights_skill {command} ", error)
 
+    def test_cli_invalid_request_exits_nonzero_with_json(self):
+        """Schedulers can detect failure without parsing stdout."""
+        result = subprocess.run(
+            [sys.executable, "-m", "flights_skill", "JFK", "JFK", "2027-01-01"],
+            cwd=ROOT, text=True, capture_output=True, check=False, timeout=15,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("different airports", json.loads(result.stdout)["error"])
+
+    def test_stdio_ping_preserves_id_and_ignores_notifications(self):
+        """Health checks work without any flight requests."""
+        requests = [{"jsonrpc": "2.0", "method": "ping", "id": value} for value in (0, "test")]
+        requests.insert(1, {"jsonrpc": "2.0", "method": "ping"})
+        with TemporaryDirectory() as directory:
+            _copy_package(directory)
+            output = _module("flights_skill.server", cwd=directory,
+                             stdin="".join(json.dumps(req) + "\n" for req in requests))
+        self.assertEqual([json.loads(line) for line in output.splitlines()], [
+            {"jsonrpc": "2.0", "id": value, "result": {}} for value in (0, "test")
+        ])
+
     def test_server_module_lists_tools_with_only_the_package(self):
         """A standalone package can serve JSON-RPC without files from the repo root."""
         request = {"jsonrpc": "2.0", "id": 5, "method": "tools/list"}

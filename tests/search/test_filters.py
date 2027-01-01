@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from fast_flights.pb.flights_pb2 import Info  # pylint: disable=no-name-in-module
 
 from flights_skill.search import search_flights, search_return_flights
-from flights_skill.search.filters import filter_flights
+from flights_skill.search.filters import filter_flights, filter_quotes
 from flights_skill.search.options import SEARCH_PROPERTIES, SearchRequest
 from flights_skill.search.selection import decode_selection, encode_selection, selected_query
 from tests.fixtures import itinerary, leg, mock_search_pages, response
@@ -66,6 +66,22 @@ class SearchFilterTests(unittest.TestCase):
             )
 
     @mock_search_pages
+    def test_over_budget_quotes_are_empty_without_retrying_missing_groups(self, fetch):
+        def page(query, _client):
+            if query.pb().HasField("max_price"):
+                return response()
+            return response(best=[itinerary(price=144)])
+
+        fetch.side_effect = page
+        result = search_flights("JFK", "SFO", "2026-12-01", max_price=125)
+        fetch.assert_called_once()
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["flights"], [])
+        self.assertEqual(result["search"]["max_price"], 125)
+        encoded = parse_qs(urlsplit(result["search_url"]).query)["tfs"][0]
+        self.assertEqual(Info.FromString(b64decode(encoded)).max_price, 125)
+
+    @mock_search_pages
     def test_limits_come_after_filtering_and_sorting_on_both_directions(self, fetch):
         outbound = itinerary(price=505)
         morning = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 2],
@@ -91,6 +107,11 @@ class SearchFilterTests(unittest.TestCase):
         self.assertEqual(returns["currency"], "CAD")
         self.assertEqual(returns["search"], results["search"])
         self.assertIn("curr=CAD", returning["booking_url"])
+        for call in fetch.call_args_list:
+            self.assertFalse(call.args[0].pb().HasField("max_price"))
+        for url in (selected["return_search_url"], returns["search_url"], returning["booking_url"]):
+            encoded = parse_qs(urlsplit(url).query)["tfs"][0]
+            self.assertEqual(Info.FromString(b64decode(encoded)).max_price, 700)
 
     @mock_search_pages
     def test_rank_aa_pairs_with_bags_and_basic_economy_excluded_without_fare_lookup(self, fetch):
@@ -216,6 +237,7 @@ class LocalFilterTests(unittest.TestCase):
         ]
         filters = request(adults=2, max_stops=0, max_price=250, max_duration_minutes=350)
         self.assertEqual(filter_flights(flights, filters), [valid])
+        self.assertEqual(filter_quotes(flights, filters), ([valid], 1))
 
     def test_departure_windows_are_independent_and_half_open(self):
         times = ["00:00", "04:59", "05:00", "06:15", "09:44", "09:45", "23:59"]

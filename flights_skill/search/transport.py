@@ -1,6 +1,6 @@
 """Retrieve Google Flights result pages and retry transient failures."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from urllib.parse import urlsplit
 
@@ -77,6 +77,11 @@ def _search_client():
 
 def fetch_page(query, selected=None):
     """Return the parsed page, confirmed outbound if selected, and raw/typed flight pairs."""
+    # A tight native price cap can remove both result groups, indistinguishable
+    # from a broken page. Fetch the uncapped inventory and filter quotes locally.
+    # Keep the original query (including the cap) for public itinerary links.
+    if query.max_price is not None:
+        query = replace(query, max_price=None)
     client = _search_client()
     attempts = (query, _AlternateResultsQuery(**vars(query), view="CgIIAA"),
                 _AlternateResultsQuery(**vars(query)))

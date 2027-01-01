@@ -3,10 +3,12 @@
 # pylint: disable=missing-function-docstring
 
 from base64 import urlsafe_b64encode
+from dataclasses import replace
 import json
 import unittest
 
 from flights_skill import server
+from flights_skill.google import ResponseError
 from flights_skill.search import search_flights, search_return_flights
 from flights_skill.search.options import SearchRequest
 from flights_skill.search.selection import (
@@ -79,6 +81,24 @@ class FlightSelectionTests(unittest.TestCase):
                     search_return_flights(self.token)
 
     @mock_search_pages
+    def test_recheck_outbound_schedule_but_apply_budget_to_combined_fare(self, fetch):
+        request = replace(self.request, departure_window="20-22", max_duration_minutes=407,
+                          max_price=831)
+        token = encode_selection(request, [self.selected])
+        fetch.return_value = response(best=[self.return_flight], selected=self.outbound)
+        valid, = search_return_flights(token)["flights"]
+        self.assertEqual(valid["price_amount"], 831)
+
+        for field, changed in (
+            ("departure", itinerary([leg(departure_time=[13])])),
+            ("duration", itinerary([leg(duration=408)], duration=408)),
+        ):
+            with self.subTest(field=field):
+                fetch.return_value = response(best=[self.return_flight], selected=changed[0])
+                with self.assertRaises(ResponseError):
+                    search_return_flights(token)
+
+    @mock_search_pages
     def test_incomplete_return_response_retries_with_same_selection(self, fetch):
         fetch.side_effect = [
             response(best=[self.return_flight]),
@@ -100,14 +120,38 @@ class FlightSelectionTests(unittest.TestCase):
             response(best=[nearby, self.return_flight], selected=self.outbound),
         ]
 
-        nearby_result, valid_result = search_return_flights(self.token)["flights"]
+        returns = search_return_flights(self.token)["flights"]
         first_query, retry_query = [call.args[0] for call in fetch.call_args_list]
         self.assertEqual(first_query.to_bytes(), retry_query.to_bytes())
         self.assertNotEqual(first_query.params()["tfu"], retry_query.params()["tfu"])
-        self.assertTrue(nearby_result["selection_unavailable"])
-        self.assertNotIn("booking_token", nearby_result)
-        self.assertEqual(valid_result["price"], "$831")
-        self.assertIn("booking_token", valid_result)
+        self.assertEqual([item["price"] for item in returns], ["$831"])
+        self.assertIn("booking_token", returns[0])
+
+    @mock_search_pages
+    def test_wrong_airports_and_dates_cannot_displace_requested_flight(self, fetch):
+        fetch.return_value = response(best=[
+            itinerary([leg(origin="LGA")], price=100),
+            itinerary([leg(destination="OAK")], price=110),
+            itinerary([leg(departure_date=[2026, 12, 2])], price=120),
+        ], remaining=[itinerary(price=230)])
+        result = search_flights("JFK", "SFO", "2026-12-01", sort_by="price", limit=1)
+        best, = result["flights"]
+        self.assertEqual(best["price_amount"], 230)
+        self.assertIn("booking_url", best)
+
+    @mock_search_pages
+    def test_metro_members_match_even_without_selectable_identifiers(self, fetch):
+        missing_id = leg(origin="EWR", destination="ORY")
+        missing_id[22] = None
+        fetch.return_value = response(best=[
+            itinerary([missing_id]), itinerary([leg(destination="CDG")]),
+            itinerary([leg(origin="BOS", destination="CDG")]),
+        ])
+        result = search_flights("NYC", "PAR", "2026-12-01")
+        flights = result["flights"]
+        self.assertEqual([item["segments"][0]["origin"] for item in flights], ["EWR", "JFK"])
+        self.assertTrue(flights[0]["selection_unavailable"])
+        self.assertIn("booking_token", flights[1])
 
     @mock_search_pages
     def test_outbound_and_one_way_results_have_correct_continuations(self, fetch):

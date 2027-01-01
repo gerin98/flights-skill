@@ -80,7 +80,8 @@ def _departure_dates(start_date, end_date, duration):
     ]
 
 
-def _priced(flight):
+def has_price(flight):
+    """Check for a usable numeric fare before ranking an itinerary."""
     amount = flight.get("price_amount")
     return (
         isinstance(amount, int) and not isinstance(amount, bool) and amount >= 0
@@ -89,7 +90,7 @@ def _priced(flight):
 
 
 def _usable(flight, stage):
-    return _priced(flight) and bool(flight.get(f"{stage}_token") and flight.get(f"{stage}_url"))
+    return has_price(flight) and bool(flight.get(f"{stage}_token") and flight.get(f"{stage}_url"))
 
 
 def _date_results(request, departures, options):
@@ -113,12 +114,9 @@ def _date_results(request, departures, options):
             results["failed_dates"].append({"date": date, "return_date": returning,
                                             "error": str(error)})
             continue
-        if data.get("partial"):
-            results["partial_dates"].append(date)
-            if not data["flights"]:
-                continue
-        elif not data["flights"]:
-            results["empty_dates"].append(date)
+        if not data["flights"] and not data.get("unpriced_count"):
+            key = "partial_dates" if data.get("partial") else "empty_dates"
+            results[key].append(date)
             continue
         best = min(
             (f for f in data["flights"] if _usable(f, stage)),
@@ -127,6 +125,8 @@ def _date_results(request, departures, options):
         if best is None:
             results["unavailable_dates"].append(date)
             continue
+        if data.get("partial"):
+            results["partial_dates"].append(date)
         results["dates"].append({
             **best, "date": date, "return_date": returning,
             "currency": data["currency"], "search_url": data["search_url"],
@@ -174,7 +174,7 @@ def validate_top_n(value, return_date):
 
 
 def _cheapest_outbounds(flights, top_n):
-    candidates = (f for f in flights if _priced(f) and f.get("return_search_token"))
+    candidates = (f for f in flights if has_price(f) and f.get("return_search_token"))
     distinct = {}
     for flight in sorted(candidates, key=lambda f: f["price_amount"]):
         distinct.setdefault(flight["return_search_token"], flight)
@@ -207,6 +207,7 @@ def pair_round_trip(result, top_n, *, limit=None):
     pairs = []
     failed = []
     checked = 0
+    partial_returns = False
     for token, outbound in outbounds.items():
         checked += 1
         try:
@@ -219,6 +220,7 @@ def pair_round_trip(result, top_n, *, limit=None):
             if isinstance(error, RequestLimitError):
                 break
             continue
+        partial_returns |= bool(returns.get("partial"))
         pairs.extend(_return_pairs(returns))
     # The same selection can occur at more than one price. Keep its lowest fare.
     distinct = {}
@@ -232,13 +234,15 @@ def pair_round_trip(result, top_n, *, limit=None):
         notes.append(
             f"Return lookups failed for {len(failed)} of {checked} outbound options checked."
         )
+    if partial_returns:
+        notes.append("Some matching returns lacked a price or a complete itinerary link.")
     if checked < len(outbounds):
         notes.append("Request limit reached before all selected outbounds could be checked.")
     if not pairs:
         notes.append("No priced pair with a complete booking link was available.")
     return {
         **result, "notes": notes, "pairs": list(distinct.values())[:limit],
-        "partial": bool(failed or result.get("partial")),
+        "partial": bool(failed or partial_returns or result.get("partial")),
         "pairing": {"top_n": top_n, "outbounds_checked": checked,
                     "failed_outbounds": failed},
     }

@@ -252,6 +252,62 @@ class ReturnPairTests(unittest.TestCase):
 class TripIntegrationTests(unittest.TestCase):
     """Drive real parsing, filtering and selection tokens with synthetic Google pages."""
 
+    def test_budget_distinguishes_unpriced_dates_from_no_matches(self, fetch):
+        next_day = [2026, 12, 2]
+        fetch.side_effect = [
+            response(best=[itinerary(price=None)]),
+            response(best=[
+                itinerary([leg(departure_date=next_day)], price=501),
+                itinerary([leg(departure_date=next_day, departure_time=[13])], price=None),
+            ]),
+        ]
+        result = search_dates("JFK", "SFO", "2026-12-01", "2026-12-02",
+                              max_price=500, departure_window="20-22")
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["dates"], [])
+        self.assertEqual(result["unavailable_dates"], ["2026-12-01"])
+        self.assertEqual(result["empty_dates"], ["2026-12-02"])
+
+    def test_budget_keeps_matching_prices_and_flags_unknown_fares(self, fetch):
+        fetch.return_value = response(best=[itinerary(price=None), itinerary(price=500)])
+        result = search_flights("JFK", "SFO", "2026-12-01", max_price=500)
+        self.assertTrue(result["partial"])
+        self.assertEqual([flight["price_amount"] for flight in result["flights"]], [500])
+
+    def test_unpriced_return_propagates_incomplete_coverage_to_pairs(self, fetch):
+        outbound = itinerary(price=300)
+        returning = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 2])
+        fetch.side_effect = [
+            response(best=[outbound]),
+            response(selected=outbound[0], best=[
+                itinerary([returning], price=400), itinerary([returning], price=None),
+            ]),
+        ]
+        data = search_flights("JFK", "SFO", "2026-12-01", return_date="2026-12-02",
+                              max_price=400, top_n=1)
+        self.assertTrue(data["partial"])
+        self.assertEqual(data["pairing"]["failed_outbounds"], [])
+        self.assertEqual([pair["price_amount"] for pair in data["pairs"]], [400])
+
+    def test_missing_identifiers_cannot_produce_complete_empty_pairs(self, fetch):
+        outbound = itinerary(price=300)
+        missing_outbound = leg()
+        missing_outbound[22] = None
+        missing_return = leg(origin="SFO", destination="JFK", departure_date=[2026, 12, 2])
+        missing_return[22] = None
+        fetch.side_effect = [
+            response(best=[itinerary([missing_outbound])]),
+            response(best=[outbound]),
+            response(selected=outbound[0], best=[itinerary([missing_return], price=320)]),
+        ]
+        for checked in (0, 1):
+            with self.subTest(checked=checked):
+                data = search_flights("JFK", "SFO", "2026-12-01", return_date="2026-12-02",
+                                      top_n=1)
+                self.assertTrue(data["partial"])
+                self.assertEqual(data["pairs"], [])
+                self.assertEqual(data["pairing"]["outbounds_checked"], checked)
+
     def test_top_n_finds_the_cheapest_outbound_before_limiting_results(self, fetch):
         cheap_leg = leg()
         cheap_leg[22] = ["AA", "245", None, "American"]
@@ -306,7 +362,10 @@ class TripIntegrationTests(unittest.TestCase):
         fetch.assert_not_called()
 
     def test_invalid_second_day_keeps_usable_first_day(self, fetch):
-        for bad_flight in (itinerary(duration=-1), itinerary([leg(departure_time=[25])])):
+        for bad_flight in (
+            itinerary(duration=-1), itinerary([leg(departure_time=[25])]),
+            itinerary([leg(origin=None)]), itinerary([leg(destination=["SFO"])]),
+        ):
             with self.subTest(flight=bad_flight):
                 fetch.side_effect = [response(best=[itinerary()]), response(best=[bad_flight])]
                 result = search_dates("JFK", "SFO", "2026-12-01", "2026-12-02")

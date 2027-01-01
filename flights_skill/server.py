@@ -57,8 +57,9 @@ TOOLS = {tool["name"]: tool for tool in (
     ),
     _tool(
         "search_explore", EXPLORE_SCHEMA,
-        "Explore destinations by region or compare up to five candidate airports on fixed "
-        "dates. Use a destination's search_arguments with search_flights to confirm the fare.",
+        "Compare fares for a region's fixed airport list or up to five supplied airports. "
+        "Check airports, failed_candidates and partial_candidates before ranking fares. "
+        "Use a destination's search_arguments with search_flights to confirm the fare.",
     ),
     {
         "name": "get_version",
@@ -132,6 +133,9 @@ def handle_request(req, session=None):
         # Client confirming initialization. No response needed.
         return None
 
+    if method == "ping" and msg_id is not None:
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": list(TOOLS.values())}}
 
@@ -156,7 +160,6 @@ def handle_request(req, session=None):
             _LOG.error("%s failed: %s", name, error)
             return _error(msg_id, -32000, str(error))
 
-    # Default for unknown methods (ping etc)
     # MCP requires ignoring notifications, but replying error to requests
     if msg_id is not None:
         return _error(msg_id, -32601, "Method not found or not implemented")

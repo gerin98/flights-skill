@@ -16,7 +16,7 @@ _METROS = {"NYC": "/m/02_286", "PAR": "/m/05qtj"}
 
 
 def location_filter(code):
-    """Encode an airport or metro in the Explore and booking request format."""
+    """Encode an airport or metro in the booking request format."""
     place = [_METROS[code], 4] if code in _METROS else [code, 0]
     return [[place]]
 

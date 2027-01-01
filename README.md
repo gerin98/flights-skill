@@ -23,7 +23,7 @@ Compare Google Flights prices in **Codex**, **Claude Desktop** or your **termina
 | Cabin and bags | Economy through first class, skip basic economy, carry-on and checked bags |
 | Sort order | Recommended, price, duration, departure or arrival |
 
-**Flexible destination?** Explore a region or compare up to five airports. [See all filters and limits](docs/filters.md).
+**Flexible destination?** Compare a [regional airport list](docs/filters.md#explore-destinations) or choose up to five airports of your own. Each airport gets a separate Google Flights search.
 
 Bag fees are estimates. Excluding basic economy depends on the route and doesn't guarantee free seat selection. Check fare terms on Google Flights before buying.
 

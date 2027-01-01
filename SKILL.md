@@ -67,12 +67,16 @@ Distinguish `empty_dates` with no matches from `failed_dates`, `unavailable_date
 
 Call `search_explore` with `origin` and `date`. Choose one mode.
 
-- For a region, use `destination` with `ANYWHERE` (default), `AFRICA`, `ASIA`, `EUROPE`, `NORTH_AMERICA`, `OCEANIA`, `SOUTH_AMERICA` or `SOUTHERN_EUROPE`. For round trips, set `return_date` 1–23 nights after departure.
-- For a shortlist, supply 1–5 distinct `candidates` such as `["CDG", "LHR", "MAD"]`. These use regular route searches. Check `failed_candidates` for missing comparisons.
+- For a [fixed airport list](docs/filters.md#explore-destinations), use `destination` with `ANYWHERE` (default), `AFRICA`, `ASIA`, `EUROPE`, `NORTH_AMERICA`, `OCEANIA`, `SOUTH_AMERICA` or `SOUTHERN_EUROPE`. Each list skips the origin and its metro members.
+- For a custom list, supply 1–5 distinct `candidates` such as `["CDG", "LHR", "MAD"]`.
 
-Both modes support `adults`, `cabin`, `currency`, `return_date`, `max_price`, `max_stops`, `max_duration_minutes` and `limit` (1–50, default 10). Treat regional fares as estimates. Pass a destination's `search_arguments` into `search_flights` to confirm the itinerary and price.
+Both modes run a route search per airport. They support `adults`, `cabin`, `currency`, `return_date` on or after departure, `max_price`, `max_stops`, `max_duration_minutes` and `limit` (1–50, default 10). Pass a destination's `search_arguments` into `search_flights` to confirm the itinerary and price.
+
+Use `airports` to describe which routes were compared. If `partial` is true, report `failed_candidates` and `partial_candidates`. Only rank within the list, even when coverage is complete. Avoid claiming the cheapest fare across an entire region.
 
 ## Freshness and availability
+
+For reminders, check `partial` before reporting that no fares matched. A positive `unpriced_count` means some matching flights had no price. A budget hides these flights because their eligibility is unknown. Confirm round-trip prices with a matching return.
 
 When investigating a failed call, use `get_version` with no arguments to identify the connected server. Include its full `version` in the diagnosis. If `restart_required` is true, the local files have changed since startup. A fresh `python -m flights_skill --version` shows the build on disk. The log records the version that handled each failure.
 
